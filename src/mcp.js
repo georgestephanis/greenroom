@@ -4,6 +4,7 @@
 import { httpErr, can } from './auth.js';
 import { SLUG_RE } from './util.js';
 import { signExport } from './bundle.js';
+import { mcpInstructions } from './agents.js';
 
 const PROTOCOL = '2025-06-18';
 const slugArg = { slug: { type: 'string', description: 'Space slug' } };
@@ -152,7 +153,7 @@ export function createMcp({ store, db, plugins }) {
     if (msg.id === undefined) return { status: 202 }; // notification
     switch (msg.method) {
       case 'initialize': // ponytail: one supported version; answer with it whatever the client asked for
-        return reply({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'greenroom', version: '0.4.0' } });
+        return reply({ protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'greenroom', version: '0.4.0' }, instructions: mcpInstructions(origin) });
       case 'ping': return reply({});
       case 'tools/list': return reply({ tools: [...TOOLS, ...pluginTools()] });
       case 'tools/call': {

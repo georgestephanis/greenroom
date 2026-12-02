@@ -18,6 +18,7 @@ import { exportBundle, importBundle, verifyExport } from './bundle.js';
 import { newId, now, randomToken, sha256hex } from './util.js';
 import * as ui from './dashboard.js';
 import { createPlugins } from './plugins.js';
+import { llmsTxt } from './agents.js';
 import { startMigration, jobView } from './migrate.js';
 
 const html = (res, status, body) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.statusCode = status; res.end(body); };
@@ -465,7 +466,7 @@ export function createApp(overrides = {}) {
     if (p === '/access') {
       const rows = db.prepare(`SELECT k.*, u.display_name AS granter FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.revoked_at IS NULL ${cred.user.role === 'admin' ? '' : 'AND k.user_id = ?'} ORDER BY k.created_at DESC`)
         .all(...(cred.user.role === 'admin' ? [] : [cred.userId]));
-      return html(res, 200, ui.accessPage(cred, rows.map((r) => ({ ...r, scope: scopeString(JSON.parse(r.scope_json)) })), store.listSpaces()));
+      return html(res, 200, ui.accessPage(cred, rows.map((r) => ({ ...r, scope: scopeString(JSON.parse(r.scope_json)) })), store.listSpaces(), null, oauth.issuer(req)));
     }
     if (p === '/') return html(res, 200, ui.spacesPage(cred, store.listSpaces()));
     if (p === '/account') { requireSession(cred); return html(res, 200, ui.accountPage(cred, url.searchParams.get('saved'), url.searchParams.get('error'))); }
@@ -552,6 +553,12 @@ export function createApp(overrides = {}) {
         return json(res, 404, { error: 'Not found' });
       }
       if (url.pathname === '/mcp') return await handleMcp(req, res);
+      // Public setup directions for agents, with this instance's URLs. Nothing in it is secret.
+      if (url.pathname === '/llms.txt' && ['GET', 'HEAD'].includes(req.method)) {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        return res.end(req.method === 'HEAD' ? undefined : llmsTxt(oauth.issuer(req), { dcr: oauth.dcrEnabled() }));
+      }
       if (['/oauth/token', '/oauth/revoke', '/oauth/register'].includes(url.pathname)) return await oauthEndpoint(req, res, url);
       // Signed download link from the MCP export_space tool: the signature is the credential.
       const ex = req.method === 'GET' && /^\/export\/(spc_[\w-]+)\/(current|history)$/.exec(url.pathname);

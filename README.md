@@ -83,6 +83,8 @@ Switching a space away from "Anyone with the link" pauses its links. When a pers
 
 The MCP endpoint is `POST /mcp` (Streamable HTTP, JSON responses). Tools: `list_spaces`, `get_space`, `create_space`, `publish`, `read_file`, `list_versions`, `diff_versions`, `rollback`, `create_share_link`, `revoke_share_link` (both need `share`; creating a link switches a team-only space to "Anyone with the link" and says so in a `note`; it fails on a Public space). `export_space` (needs `export`; returns a download link valid for 10 minutes, bound to that space and that credential, and dead if either is revoked or deleted).
 
+**Setup directions for agents** are public at `/llms.txt`: the MCP URL, commands for common clients, how sign-in works (and whether dynamic client registration is on), the permissions, and what pages can and can't do in the sandbox. Hand that URL to an agent, or to a person setting one up. The Access page shows the MCP URL and links to it. On `initialize`, the MCP server also sends `instructions` with the publishing workflow and sandbox rules, which most clients pass to the model.
+
 Every way in — dashboard session, OAuth access token, pasted `gra_` token — resolves to one credential object before any route runs, and every check reads only that.
 
 - **Discovery.** An unauthenticated `/mcp` call gets `401` with `WWW-Authenticate: Bearer resource_metadata=…` (RFC 9728), which points at `/.well-known/oauth-authorization-server` (RFC 8414).
