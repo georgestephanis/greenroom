@@ -216,7 +216,7 @@ export function consentPage(cred, client, q, requested, spaces) {
 <button name="decision" value="approve">Allow</button> <button name="decision" value="deny" class="link">Deny</button></form></section>`, { nav: false });
 }
 
-export function accessPage(cred, rows, spaces, minted) {
+export function accessPage(cred, rows, spaces, minted, origin = '') {
   if (minted) return layout('Access', cred, `<h1>New agent token</h1><section class="card ok"><p>Copy it now; it is shown once.</p><input readonly class="wide" value="${esc(minted)}"></section><p><a href="/access">Back to Access</a></p>`);
   const groups = new Map();
   for (const r of rows) {
@@ -228,6 +228,7 @@ export function accessPage(cred, rows, spaces, minted) {
 <td><form method="post" action="/api/tokens/${esc(r.id)}/revoke" class="inline">${hidden(cred)}<input type="hidden" name="_next" value="/access"><button class="link" data-danger>Revoke</button></form></td></tr>`).join('')}</tbody></table>`).join('');
   return layout('Access', cred, `<h1>Access</h1><p>Apps and agents that act for ${admin ? 'members of this team' : 'you'}. Revoking ends them immediately.</p>
 ${list || '<p>Nothing connected yet.</p>'}
+${origin ? `<section class="card"><h2>Connect an agent</h2><p>MCP URL: <code>${esc(origin)}/mcp</code></p><p><small>Add it to your agent as an MCP server; it signs in through this site and asks you to approve its access. Setup steps an agent can follow: <a href="/llms.txt">${esc(origin)}/llms.txt</a></small></p></section>` : ''}
 <section class="card"><h2>New agent token</h2><p><small>For agents that take a pasted <code>Authorization: Bearer</code> token instead of signing in.</small></p>
 <form method="post" action="/api/tokens">${hidden(cred)}<input type="hidden" name="_next" value="/access"><label>Label (shown in history)<input name="name" required></label>${scopeFields(spaces)}<button>Create token</button></form></section>`);
 }
