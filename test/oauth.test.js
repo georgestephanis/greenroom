@@ -6,6 +6,17 @@ import http from 'node:http';
 import { boot, client, setupAdmin } from './helpers.js';
 import { parseScopeString } from '../src/auth.js';
 import { isPrivateIp, fetchJson } from '../src/ssrf.js';
+import { redirectAllowed } from '../src/oauth.js';
+
+test('redirect_uri: exact match, plus any port on a registered http loopback redirect (RFC 8252 §7.3)', () => {
+  const reg = ['http://localhost/callback', 'http://127.0.0.1/callback', 'https://claude.example/cb'];
+  for (const u of ['http://localhost:55578/callback', 'http://127.0.0.1:1/callback', 'http://localhost/callback', 'https://claude.example/cb']) assert.ok(redirectAllowed(reg, u), u);
+  for (const u of [
+    'http://localhost:55578/other', 'http://[::1]:5000/callback', // path or host not registered
+    'https://claude.example:8443/cb', 'http://claude.example:80/cb', // port leniency is loopback-only
+    'http://evil@localhost:5000/callback', 'http://localhost:5000/callback?x=1', 'not a url',
+  ]) assert.ok(!redirectAllowed(reg, u), u);
+});
 
 const CLIENT = 'https://claude.example/oauth/client.json';
 const REDIRECT = 'https://claude.example/callback';
