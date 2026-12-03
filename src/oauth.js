@@ -11,6 +11,21 @@ const ACCESS_TTL = 3600e3, REFRESH_TTL = 30 * 864e5, CODE_TTL = 120e3;
 export const SCOPES_SUPPORTED = ['spaces:create', 'publish', 'db', 'share', 'export', 'read'];
 const later = (ms) => new Date(Date.now() + ms).toISOString();
 
+/**
+ * Exact match, except an http loopback redirect matches on any port (RFC 8252 §7.3): native clients
+ * like Claude Code register http://localhost/callback and listen on a random port at runtime.
+ */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+export function redirectAllowed(registered, uri) {
+  if (registered.includes(uri)) return true;
+  let u;
+  try { u = new URL(uri); } catch { return false; }
+  if (u.protocol !== 'http:' || !LOOPBACK.has(u.hostname)) return false;
+  return registered.some((r) => {
+    try { const g = new URL(r); g.port = u.port; return g.href === u.href; } catch { return false; }
+  });
+}
+
 /** OAuth error body: RFC 6749 shape. */
 export const oauthErr = (status, error, description) => Object.assign(httpErr(status, description || error), { oauth: error });
 
@@ -72,7 +87,7 @@ export class OAuth {
    */
   async checkRequest(p) {
     const client = await this.client(p.client_id);
-    if (!client.redirect_uris.includes(p.redirect_uri)) throw httpErr(400, 'redirect_uri is not registered for this client');
+    if (!redirectAllowed(client.redirect_uris, p.redirect_uri)) throw httpErr(400, 'redirect_uri is not registered for this client');
     const back = { client, redirect_uri: p.redirect_uri, state: p.state };
     if (p.response_type !== 'code') return { ...back, error: 'unsupported_response_type' };
     if (p.code_challenge_method !== 'S256' || !/^[\w-]{43,128}$/.test(p.code_challenge || '')) return { ...back, error: 'invalid_request', desc: 'PKCE with S256 is required' };
