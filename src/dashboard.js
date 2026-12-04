@@ -192,7 +192,24 @@ function pluginsCard(cred, space, rows) {
     : `<form method="post" action="/api/spaces/${esc(space.slug)}/plugins/${esc(p.name)}">${hidden(cred)}<input type="hidden" name="_method" value="PUT"><input type="hidden" name="_next" value="/spaces/${esc(space.slug)}#plugins">
 <h3>${esc(p.name)}</h3><small>${esc(p.description)}</small>
 <input type="hidden" name="enabled" value="0"><label class="check"><input type="checkbox" name="enabled" value="1"${p.enabled ? ' checked' : ''}> On for this space</label>
-${Object.entries(p.spec).map(([k, sp]) => `<label>${esc(sp.label || k)} ${input(p, k, sp)}</label>`).join('')}<button>Save</button></form>`).join('')}</section>`;
+${Object.entries(p.spec).map(([k, sp]) => (sp.type === 'map' && sp.flags && Array.isArray(p.keys?.[k]) ? flagTable(p, k, sp) : `<label>${esc(sp.label || k)} ${input(p, k, sp)}</label>`)).join('')}<button>Save</button></form>
+${p.downloads?.length ? `<p class="downloads"><strong>Download</strong> ${p.downloads.map((d) => `<a href="/spaces/${esc(space.slug)}/plugins/${esc(p.name)}/download?${d.all ? 'all=1' : `key=${encodeURIComponent(d.key)}`}" download>${esc(d.label)}</a>`).join(' · ')}</p>` : ''}`).join('')}</section>`;
+}
+
+// A map setting the plugin can list keys for (sqlite: its tables and views), drawn as one row per key with
+// a checkbox per flag. The server turns the ticked boxes into the smallest value that allows them all.
+function flagTable(p, k, sp) {
+  const current = p.settings[k] ?? {};
+  const rows = [...p.keys[k], ...Object.keys(current).filter((key) => !p.keys[k].some((r) => r.key === key)).map((key) => ({ key, note: 'not in the database' }))];
+  if (!rows.length) return `<fieldset><legend>${esc(sp.label || k)}</legend><p><small>Nothing to set yet: there are no tables.</small></p></fieldset>`;
+  const flags = Object.entries(sp.flags);
+  return `<fieldset class="flags"><legend>${esc(sp.label || k)}</legend><table><thead><tr><th>Name</th>${flags.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => {
+    const on = sp.valueFlags[current[r.key] ?? 'off'] ?? [];
+    return `<tr><td><input type="hidden" name="s_${esc(k)}.rows" value="${esc(r.key)}"><code>${esc(r.key)}</code>${r.note ? ` <small>${esc(r.note)}</small>` : ''}</td>${flags.map(([f, l]) => {
+      const allowed = !r.flags || r.flags.includes(f);
+      return `<td><input type="checkbox" name="s_${esc(k)}.row.${esc(r.key)}" value="${esc(f)}" aria-label="${esc(l)}: ${esc(r.key)}"${on.includes(f) ? ' checked' : ''}${allowed ? '' : ' disabled'}></td>`;
+    }).join('')}</tr>`;
+  }).join('')}</tbody></table><small>Pages see only what is ticked. Edit and delete includes Read and Add rows. Views can only be read. Anyone who can open the pages, share-link viewers included, gets this access.</small></fieldset>`;
 }
 
 export const messagePage = (cred, title, msg) => layout(title, cred, `<section class="card narrow"><a class="brand" href="/">greenroom</a><h1>${esc(title)}</h1><p>${esc(msg)}</p></section>`, { nav: false });
@@ -309,6 +326,7 @@ table{width:100%;border-collapse:collapse;background:var(--card);border:1px soli
 th,td{text-align:left;padding:.65rem .8rem;border-bottom:1px solid var(--line);vertical-align:top}tr:last-child td{border-bottom:0}
 th{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);font-weight:600;background:var(--bg)}td:has(>form){text-align:right;white-space:nowrap}
 .card table{border:0;border-radius:0;margin:0 -1.25rem;width:calc(100% + 2.5rem)}.card th{background:none}
+.card fieldset.flags table{margin:0 0 .5rem;width:100%}fieldset.flags td,fieldset.flags th{text-align:center}fieldset.flags td:first-child,fieldset.flags th:first-child{text-align:left}.downloads a{white-space:nowrap}
 form{margin:0}label{display:block;margin:.85rem 0;font-size:.88rem;font-weight:500}
 input,select,textarea,button{font:inherit;color:inherit}
 input:not([type=checkbox]):not([type=file]):not([type=color]),select,textarea{display:block;width:100%;max-width:30rem;margin-top:.3rem;padding:.5rem .7rem;font-size:.95rem;font-weight:400;background:var(--field);border:1px solid var(--line);border-radius:7px;transition:border-color .15s,box-shadow .15s}

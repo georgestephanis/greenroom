@@ -36,6 +36,13 @@ export default definePlugin({
   gets the space's state before and after the change, each `{ enabled, settings }`, and returns any further permissions it
   calls for; sqlite asks for `share` when pages gain a way to add or change rows in a table, including by switching the plugin back on. Leave `agent` out and only a person can configure the plugin, from the space page. Map settings sent this way
   merge per key, and `"off"` removes a key.
+- **`dashboard`** (optional) improves the space page. `keys: { [mapSetting]: ({ dir, settings }) => [{ key, note?, view?, flags? }] }`
+  lists the keys a `map` setting can have; if that setting's spec also has `flags` (flag -> label) and `valueFlags`
+  (value -> flags it allows), the page draws one row per key with a checkbox per flag, and saves the first value
+  whose flags cover what was ticked. `downloads({ dir, settings })` returns `[{ key, label }]` (or `{ all: true, label }` for everything), and
+  `download({ dir, key, all, space, settings, tmpDir })` returns `{ filename, type, body }` or `{ filename, type, file }`
+  (a temp file core streams and deletes). Keys and downloads are only asked for while the plugin is active, for a
+  credential with the `db` permission; downloads also need a person's own session.
 - **`register(ctx)`** runs once, and must stay cheap: declare hooks, open nothing. Do heavy work (opening a database) inside a hook, on first use.
 
 ## What `ctx` offers

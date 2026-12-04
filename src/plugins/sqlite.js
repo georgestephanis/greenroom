@@ -13,6 +13,7 @@ import { definePlugin } from '../plugins.js';
 import { httpErr } from '../auth.js';
 import { injectDocToken } from '../security.js';
 import { sha256hex, now } from '../util.js';
+import { ZipWriter } from '../zip.js';
 
 const MAX_BYTES = 100 * 1024 * 1024; // database size cap, so a runaway insert can't fill a small box
 const MAX_SNAPSHOTS = 100; // the most `keep` allows
@@ -153,6 +154,37 @@ function structured(dir, policy, b) {
   });
 }
 
+// ---- CSV downloads (the dashboard; a person, never a page) ----
+// RFC 4180. A cell that a spreadsheet would run as a formula (= + - @, tab, CR) gets a leading ' so opening
+// a download can't execute something a page visitor typed into a form. BLOBs are base64.
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  let s = v instanceof Uint8Array ? Buffer.from(v).toString('base64') : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]|^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+// Rows come back as arrays in the statement's column order: as objects, number-like column names
+// ("2024") would jump ahead of the others and land under the wrong header. Lines are batched into
+// Buffers so a large table streams instead of being built in memory.
+function* csvChunks(db, t) {
+  const st = db.prepare(`SELECT * FROM ${quote(t)}`);
+  st.setReturnArrays(true);
+  let buf = st.columns().map((c) => csvCell(c.name)).join(',') + '\r\n';
+  for (const row of st.iterate()) {
+    buf += row.map(csvCell).join(',') + '\r\n';
+    if (buf.length > 1 << 16) { yield Buffer.from(buf); buf = ''; }
+  }
+  if (buf) yield Buffer.from(buf);
+}
+// A table name made safe as a file name: no path separators or leading dots (zip-slip), unique in the zip.
+const fileName = (t, used) => {
+  const base = t.replace(/[\\/\x00-\x1f]/g, '_').replace(/^\.+/, '_').slice(0, 100) || '_';
+  let name = `${base}.csv`;
+  for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}-${i}.csv`;
+  used.add(name.toLowerCase());
+  return name;
+};
+
 // ---- snapshots ----
 const stateFile = (dir) => path.join(dir, 'snapshots.json');
 const readState = (dir) => { try { return JSON.parse(fs.readFileSync(stateFile(dir), 'utf8')); } catch { return { schema: null, snapshots: [] }; } };
@@ -198,9 +230,60 @@ export default definePlugin({
     },
   },
   spaceSettings: {
-    tables: { type: 'map', values: POLICY, default: {}, label: 'Browser access per table (off, insert, read, read+insert, read+write)' },
+    tables: {
+      type: 'map', values: POLICY, default: {}, label: 'What pages can do with each table',
+      // Drawn as checkboxes per table. Ticked boxes become the smallest level that allows all of them.
+      flags: { select: 'Read', insert: 'Add rows', update: 'Edit and delete' },
+      valueFlags: Object.fromEntries(POLICY.map((p) => [p, ALLOW[p].filter((op) => op !== 'delete')])),
+    },
     snapshots: { type: 'enum', values: ['off', 'schema', 'publish', 'manual'], default: 'schema', label: 'Snapshots: off, on schema change, on every publish, manual' },
     keep: { type: 'number', min: 1, max: 100, default: 10, label: 'Snapshots to keep' },
+  },
+  // For the space page: list the tables and views so a person ticks boxes per table instead of typing
+  // names, and offer each one as a CSV download (or all of them as a zip). Core calls these only for a
+  // credential that may use the space's database, while the plugin is active.
+  dashboard: {
+    keys: {
+      tables: ({ dir }) => withDb(dir, { readOnly: true }, (db) => (db ? objects(db).map(({ name, type }) => ({
+        key: name, view: type === 'view', flags: type === 'view' ? ['select'] : undefined, note: type === 'view' ? 'view' : undefined,
+      })) : [])),
+    },
+    downloads: ({ dir }) => withDb(dir, { readOnly: true }, (db) => {
+      const names = db ? tables(db) : [];
+      return names.length ? [...names.map((t) => ({ key: t, label: `${t}.csv` })), { all: true, label: 'All tables and views (.zip)' }] : [];
+    }),
+    // One table or view as CSV, or (all) every one of them as a zip. Written to a temp file core streams and
+    // deletes, so nothing large sits in memory.
+    async download({ dir, key, all, space, tmpDir }) {
+      const db = open(dir, { readOnly: true });
+      if (!db) throw httpErr(404, 'This space has no database yet');
+      const file = path.join(tmpDir, `csv-${crypto.randomUUID()}.${all ? 'zip' : 'csv'}`);
+      try {
+        if (!all) {
+          if (!tables(db).includes(key)) throw httpErr(404, 'No such table');
+          let fd;
+          try {
+            fd = fs.openSync(file, 'w');
+            for (const chunk of csvChunks(db, key)) fs.writeSync(fd, chunk);
+          } catch (e) { throw e.status ? e : httpErr(409, `Could not read ${key}: ${e.message}`); } finally { if (fd !== undefined) fs.closeSync(fd); }
+          return { filename: `${space.slug}-${key}.csv`, type: 'text/csv; charset=utf-8', file };
+        }
+        const zip = new ZipWriter(file), used = new Set(), broken = [];
+        try {
+          for (const t of tables(db)) {
+            // A view over a dropped table can't be read; note it and keep going rather than fail the whole zip.
+            try { db.prepare(`SELECT * FROM ${quote(t)} LIMIT 0`).all(); } catch (e) { broken.push(`${t}: ${e.message}`); continue; }
+            await zip.add(fileName(t, used), csvChunks(db, t));
+          }
+          if (broken.length) await zip.add(fileName('_could_not_export', used).replace(/\.csv$/, '.txt'), Buffer.from(broken.join('\n') + '\n'));
+          await zip.finish();
+        } catch (e) { zip.abort(); throw e; }
+        return { filename: `${space.slug}-tables.zip`, type: 'application/zip', file };
+      } catch (e) {
+        fs.rmSync(file, { force: true });
+        throw e;
+      } finally { db.close(); }
+    },
   },
   register(ctx) {
     // Rule 7: documents of spaces with this plugin carry a short-lived token in a <meta>; /_gr/db needs it.
