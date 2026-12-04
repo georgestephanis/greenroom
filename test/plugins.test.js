@@ -587,3 +587,43 @@ test('dashboard: the Instance table counts spaces, and the space checkbox turns 
   await form('enabled=0&enabled=1'); // checked: the box's 1 comes last
   assert.equal(on(), true);
 });
+
+test('dashboard: sqlite access is a checkbox per table, saved as the smallest level that covers them', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['publish', 'db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: ['CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)', 'CREATE TABLE forms (x)', 'CREATE TABLE keys (x)', 'CREATE VIEW totals AS SELECT count(*) AS n FROM notes'] });
+  await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { notes: 'read+insert', gone: 'read' } } });
+  const page = await (await admin.fetch('/spaces/demo')).text();
+  assert.match(page, /name="s_tables\.row\.notes" value="select"[^>]*checked/, 'current access is ticked');
+  assert.match(page, /name="s_tables\.row\.notes" value="update"(?![^>]*checked)/);
+  assert.match(page, /name="s_tables\.row\.totals" value="insert"[^>]*disabled/, 'views can only be read');
+  assert.match(page, /<code>gone<\/code> <small>not in the database<\/small>/, 'a configured name with no table still shows, so it can be cleared');
+  assert.match(page, /download\?key=notes"/);
+  assert.doesNotMatch(page, /<textarea name="s_tables"/);
+
+  const save = (rows) => admin.post('/api/spaces/demo/plugins/sqlite', { enabled: '1', 's_tables.rows': Object.keys(rows), ...Object.fromEntries(Object.entries(rows).map(([k, v]) => [`s_tables.row.${k}`, v])) }, 'PUT');
+  assert.equal((await save({ notes: ['select'], forms: ['insert'], keys: ['update'], totals: ['select'], gone: [] })).status, 200);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').tables, { notes: 'read', forms: 'insert', keys: 'read+write', totals: 'read' }, 'edit implies read and add; nothing ticked drops the name');
+  assert.equal((await save({ notes: ['select', 'insert'] })).status, 200);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').tables, { notes: 'read+insert' });
+});
+
+test('dashboard: sqlite tables download as CSV, one at a time or zipped, for a signed-in person only', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['publish', 'db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: ['CREATE TABLE msgs (id INTEGER PRIMARY KEY, name TEXT, body TEXT)', 'CREATE VIEW n AS SELECT count(*) AS n FROM msgs'] });
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'INSERT INTO msgs (name, body) VALUES (?, ?), (?, ?)', params: ['Ann', 'Hi, "there"\nline two', 'Bo', '=HYPERLINK("http://x.test")'] });
+  const r = await admin.fetch('/spaces/demo/plugins/sqlite/download?key=msgs');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /attachment; filename="demo-msgs\.csv"/);
+  assert.equal(await r.text(), 'id,name,body\r\n1,Ann,"Hi, ""there""\nline two"\r\n2,Bo,"\'=HYPERLINK(""http://x.test"")"\r\n', 'quoted per RFC 4180; formulas defused');
+  const z = await admin.fetch('/spaces/demo/plugins/sqlite/download?key=*');
+  assert.equal(z.headers.get('content-type'), 'application/zip');
+  const zip = Buffer.from(await z.arrayBuffer());
+  assert.ok(zip.includes(Buffer.from('msgs.csv')) && zip.includes(Buffer.from('n.csv')), 'every table and view');
+  assert.equal((await admin.fetch('/spaces/demo/plugins/sqlite/download?key=nope')).status, 404);
+  const asAgent = await fetch(t.base + '/spaces/demo/plugins/sqlite/download?key=msgs', { redirect: 'manual', headers: { authorization: `Bearer ${tok}` } });
+  assert.notEqual(asAgent.status, 200, 'not with an agent token');
+  assert.doesNotMatch(await asAgent.text(), /Ann/);
+  assert.ok(t.db.prepare("SELECT 1 FROM activity_log WHERE action = 'plugin.downloaded'").get(), 'downloads are logged');
+});

@@ -79,7 +79,8 @@ export function createApp(overrides = {}) {
   const pluginRows = (space) => {
     const on = plugins.listed(space);
     return [
-      ...plugins.names().map((n) => ({ ...plugins.info(n), installed: true, instance_enabled: plugins.instanceEnabled(n), enabled: on.includes(n), settings: plugins.settings(space, n), spec: plugins.spec(n) })),
+      ...plugins.names().map((n) => ({ ...plugins.info(n), installed: true, instance_enabled: plugins.instanceEnabled(n), enabled: on.includes(n), settings: plugins.settings(space, n), spec: plugins.spec(n),
+        ...(on.includes(n) && { keys: plugins.keys(space, n), downloads: plugins.downloads(space, n) }) })),
       ...on.filter((n) => !plugins.installed(n)).map((n) => ({ name: n, installed: false, instance_enabled: false, enabled: true, settings: {}, spec: {} })),
     ];
   };
@@ -92,6 +93,21 @@ export function createApp(overrides = {}) {
       if (v === undefined) continue;
       out[k] = sp.type === 'number' ? Number(v) : sp.type === 'bool' ? flag(v)
         : sp.type === 'map' ? Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/))) : v;
+    }
+    // A map drawn as checkboxes: s_{k}.rows lists the rows shown, s_{k}.row.{key} the boxes ticked on each
+    // (names can't hold '.', so these never collide with a key).
+    // Each row becomes the first value whose flags cover everything ticked; nothing ticked drops the key.
+    for (const [k, sp] of Object.entries(spec)) {
+      if (sp.type !== 'map' || !sp.valueFlags || body[`s_${k}.rows`] === undefined) continue;
+      const map = {};
+      for (const key of [].concat(body[`s_${k}.rows`]).map(String)) {
+        const ticked = [].concat(body[`s_${k}.row.${key}`] ?? []).map(String);
+        if (!ticked.length) continue;
+        const value = sp.values.find((val) => ticked.every((f) => (sp.valueFlags[val] ?? []).includes(f)));
+        if (value === undefined) throw httpErr(400, `No access level allows ${ticked.join(' + ')} on ${key}`);
+        if (value !== 'off') map[key] = value;
+      }
+      out[k] = map;
     }
     return Object.keys(out).length ? out : undefined;
   };
@@ -479,6 +495,23 @@ export function createApp(overrides = {}) {
       const space = store.space(m[1]);
       if (!space) return html(res, 404, ui.notFoundPage(cred));
       return sendExport(res, cred, space, url.searchParams.get('history') === '1');
+    }
+    // A plugin's downloads (sqlite: tables as CSV). A person's own session, with the db permission.
+    m = /^\/spaces\/([^/]+)\/plugins\/([a-z][a-z0-9-]*)\/download$/.exec(p);
+    if (m) {
+      requireSession(cred);
+      const space = store.space(m[1]);
+      if (!space || !plugins.installed(m[2]) || !plugins.listed(space).includes(m[2])) return html(res, 404, ui.notFoundPage(cred));
+      if (!can(cred, 'db', space.slug)) throw httpErr(403, 'Your access cannot read this space\'s database');
+      const d = await plugins.download(space, m[2], url.searchParams.get('key'));
+      store.log(cred, 'plugin.downloaded', space.id, { plugin: m[2], key: url.searchParams.get('key') }, { type: 'space', id: space.id });
+      const safe = String(d.filename).replace(/[^\w.-]+/g, '_');
+      try {
+        res.writeHead(200, { 'Content-Type': d.type, 'Content-Disposition': `attachment; filename="${safe}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          'Content-Length': d.file ? fs.statSync(d.file).size : Buffer.byteLength(d.body) });
+        if (d.file) await pipeline(fs.createReadStream(d.file), res); else res.end(d.body);
+      } finally { if (d.file) fs.rm(d.file, { force: true }, () => {}); }
+      return;
     }
     m = /^\/spaces\/([^/]+)(\/diff)?$/.exec(p);
     if (m) {

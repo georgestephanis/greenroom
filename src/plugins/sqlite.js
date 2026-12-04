@@ -13,6 +13,7 @@ import { definePlugin } from '../plugins.js';
 import { httpErr } from '../auth.js';
 import { injectDocToken } from '../security.js';
 import { sha256hex, now } from '../util.js';
+import { ZipWriter } from '../zip.js';
 
 const MAX_BYTES = 100 * 1024 * 1024; // database size cap, so a runaway insert can't fill a small box
 const MAX_SNAPSHOTS = 100; // the most `keep` allows
@@ -153,6 +154,21 @@ function structured(dir, policy, b) {
   });
 }
 
+// ---- CSV downloads (the dashboard; a person, never a page) ----
+// RFC 4180. A cell that a spreadsheet would run as a formula (= + - @, tab, CR) gets a leading ' so opening
+// a download can't execute something a page visitor typed into a form. BLOBs are base64.
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  let s = v instanceof Uint8Array ? Buffer.from(v).toString('base64') : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]|^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+function* csvLines(db, t) {
+  yield columns(db, t).map((c) => csvCell(c.name)).join(',') + '\r\n';
+  for (const row of db.prepare(`SELECT * FROM ${quote(t)}`).iterate()) yield Object.values(row).map(csvCell).join(',') + '\r\n';
+}
+const csvOf = (db, t) => Buffer.from([...csvLines(db, t)].join(''));
+
 // ---- snapshots ----
 const stateFile = (dir) => path.join(dir, 'snapshots.json');
 const readState = (dir) => { try { return JSON.parse(fs.readFileSync(stateFile(dir), 'utf8')); } catch { return { schema: null, snapshots: [] }; } };
@@ -198,9 +214,46 @@ export default definePlugin({
     },
   },
   spaceSettings: {
-    tables: { type: 'map', values: POLICY, default: {}, label: 'Browser access per table (off, insert, read, read+insert, read+write)' },
+    tables: {
+      type: 'map', values: POLICY, default: {}, label: 'What pages can do with each table',
+      // Drawn as checkboxes per table. Ticked boxes become the smallest level that allows all of them.
+      flags: { select: 'Read', insert: 'Add rows', update: 'Edit and delete' },
+      valueFlags: Object.fromEntries(POLICY.map((p) => [p, ALLOW[p].filter((op) => op !== 'delete')])),
+    },
     snapshots: { type: 'enum', values: ['off', 'schema', 'publish', 'manual'], default: 'schema', label: 'Snapshots: off, on schema change, on every publish, manual' },
     keep: { type: 'number', min: 1, max: 100, default: 10, label: 'Snapshots to keep' },
+  },
+  // For the space page: list the tables and views so a person ticks boxes per table instead of typing
+  // names, and offer each one as a CSV download (or all of them as a zip). Core calls these only for a
+  // signed-in person who may use the space's database.
+  dashboard: {
+    keys: {
+      tables: ({ dir }) => withDb(dir, { readOnly: true }, (db) => (db ? objects(db).map(({ name, type }) => ({
+        key: name, view: type === 'view', flags: type === 'view' ? ['select'] : undefined,
+        note: type === 'view' ? 'view' : `${db.prepare(`SELECT count(*) AS n FROM ${quote(name)}`).get().n} rows`,
+      })) : [])),
+    },
+    downloads: ({ dir }) => withDb(dir, { readOnly: true }, (db) => {
+      const names = db ? tables(db) : [];
+      return names.length ? [...names.map((t) => ({ key: t, label: `${t}.csv` })), { key: '*', label: 'All tables and views (.zip)' }] : [];
+    }),
+    async download({ dir, key, space, tmpDir }) {
+      if (key !== '*') {
+        return withDb(dir, { readOnly: true }, (db) => {
+          if (!db || !tables(db).includes(key)) throw httpErr(404, 'No such table');
+          return { filename: `${space.slug}-${key}.csv`, type: 'text/csv; charset=utf-8', body: csvOf(db, key) };
+        });
+      }
+      const file = path.join(tmpDir, `csv-${crypto.randomUUID()}.zip`);
+      const zip = new ZipWriter(file);
+      try {
+        const db = open(dir, { readOnly: true });
+        if (!db) throw httpErr(404, 'This space has no database yet');
+        try { for (const t of tables(db)) await zip.add(`${t}.csv`, csvOf(db, t)); } finally { db.close(); }
+        await zip.finish();
+      } catch (e) { fs.rmSync(file, { force: true }); throw e; }
+      return { filename: `${space.slug}-tables.zip`, type: 'application/zip', file };
+    },
   },
   register(ctx) {
     // Rule 7: documents of spaces with this plugin carry a short-lived token in a <meta>; /_gr/db needs it.

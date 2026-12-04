@@ -113,6 +113,26 @@ export function createPlugins({ store, config, installed = [] }) {
     active,
     settings: settingsOf,
     spec: (n) => defs.get(n)?.def.spaceSettings ?? {},
+    /** For the space page: `{ [setting]: [{ key, view?, flags?, note? }] }` from the plugin's `dashboard.keys`. */
+    keys(space, name) {
+      const k = defs.get(name)?.def.dashboard?.keys;
+      if (!k) return {};
+      const dir = dirOf(space, name);
+      return Object.fromEntries(Object.entries(k).map(([setting, fn]) => {
+        try { return [setting, fn({ dir, settings: settingsOf(space, name) })]; } catch (e) { console.error(`plugin ${name} keys:`, e.message); return [setting, null]; }
+      }));
+    },
+    /** For the space page: `[{ key, label }]` the plugin offers as downloads. */
+    downloads(space, name) {
+      const fn = defs.get(name)?.def.dashboard?.downloads;
+      try { return fn ? fn({ dir: dirOf(space, name), settings: settingsOf(space, name) }) : []; } catch (e) { console.error(`plugin ${name} downloads:`, e.message); return []; }
+    },
+    /** One download: `{ filename, type, body }` or `{ filename, type, file }` (a temp file core deletes). */
+    async download(space, name, key) {
+      const fn = defs.get(name)?.def.dashboard?.download;
+      if (!fn) throw httpErr(404, 'No such download');
+      return fn({ dir: dirOf(space, name), key: String(key ?? ''), space: { id: space.id, slug: space.slug }, settings: settingsOf(space, name), tmpDir: config.tmpDir });
+    },
     /** `{ perm, needs? }` if agents may switch this plugin on and change its settings, else null. */
     agent: (n) => defs.get(n)?.def.agent ?? null,
     info: (n) => defs.get(n) && { name: n, version: defs.get(n).def.version ?? '', description: defs.get(n).def.description ?? '' },
