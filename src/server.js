@@ -331,7 +331,8 @@ export function createApp(overrides = {}) {
           }
           if (m === 'DELETE') { requireSession(cred); store.deleteSpace(cred, space); return { status: 200, body: { ok: true }, next: '/' }; }
         }
-        // Per-space plugin switches and settings are a person's call: session only, like sharing.
+        // Per-space plugin switches and settings over HTTP are a person's call: session only. Agents use the
+        // configure_plugin MCP tool instead, which only plugins that declare `agent` accept.
         if (c === 'plugins' && !seg[3] && m === 'GET') return { status: 200, body: { plugins: pluginRows(space) } };
         if (c === 'plugins' && seg[3] && ['PUT', 'PATCH', 'POST'].includes(m)) {
           requireSession(cred);

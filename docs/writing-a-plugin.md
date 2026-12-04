@@ -31,6 +31,11 @@ export default definePlugin({
 - **`spaceSettings`** is a spec, not code. Types: `bool`, `string` (`max`), `number` (`min`, `max`), `enum` (`values`) and
   `map` (identifier keys to strings). Core validates every save and every import against it and draws the dashboard form from it.
   Settings arrive in your hooks already cleaned and defaulted.
+- **`agent`** (optional) lets agents switch the plugin on for a space and change its settings through the `configure_plugin`
+  MCP tool: `{ perm, needs }`. `perm` is the permission that takes (`db` for sqlite; `read` is not allowed). `needs({ before, after })`
+  gets the space's state before and after the change, each `{ enabled, settings }`, and returns any further permissions it
+  calls for; sqlite asks for `share` when a table becomes writable from pages, including by switching the plugin back on. Leave `agent` out and only a person can configure the plugin, from the space page. Map settings sent this way
+  merge per key, and `"off"` removes a key.
 - **`register(ctx)`** runs once, and must stay cheap: declare hooks, open nothing. Do heavy work (opening a database) inside a hook, on first use.
 
 ## What `ctx` offers

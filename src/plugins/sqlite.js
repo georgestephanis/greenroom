@@ -163,6 +163,18 @@ export default definePlugin({
   name: 'sqlite',
   version: '1.0.0',
   description: 'A SQLite database for the space’s own pages, MCP tools and snapshots tied to versions.',
+  // Agents with `db` may switch it on and set these. Letting viewers change rows (read+insert or
+  // read+write) reaches anyone who can open the page, share-link viewers included, so it also takes `share`.
+  // Judged on the space's state before and after: re-enabling the plugin over tables a person had made
+  // writable opens them again, so it needs `share` too. Closing anything needs only `db`.
+  agent: {
+    perm: 'db',
+    needs: ({ before, after }) => {
+      const writable = (st) => new Set(st.enabled ? Object.keys(st.settings.tables ?? {}).filter((t) => (RANK[st.settings.tables[t]] ?? 0) >= RANK['read+insert']) : []);
+      const was = writable(before);
+      return [...writable(after)].some((t) => !was.has(t)) ? ['share'] : [];
+    },
+  },
   spaceSettings: {
     tables: { type: 'map', values: POLICY, default: {}, label: 'Browser access per table (off, read, read+insert, read+write)' },
     snapshots: { type: 'enum', values: ['off', 'schema', 'publish', 'manual'], default: 'schema', label: 'Snapshots: off, on schema change, on every publish, manual' },
