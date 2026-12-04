@@ -24,7 +24,6 @@ const ALLOW = {
   off: [], insert: ['insert'], read: ['select'], 'read+insert': ['select', 'insert'], 'read+write': ['select', 'insert', 'update', 'delete'],
 };
 const allows = (level, op) => (ALLOW[level] ?? []).includes(op);
-const writes = (level) => ['insert', 'update', 'delete'].some((op) => allows(level, op));
 const OPS = { '=': '=', '!=': '!=', '<': '<', '<=': '<=', '>': '>', '>=': '>=', like: 'LIKE' };
 const MAGIC = 'SQLite format 3\0';
 
@@ -129,9 +128,18 @@ function structured(dir, policy, b) {
         return collect(db.prepare(`SELECT * FROM ${t}${w.sql}${order.length ? ` ORDER BY ${order.join(', ')}` : ''} LIMIT ${limit} OFFSET ${offset}`), w.args, Infinity);
       }
       let r;
+      // A page that can't read this table learns nothing about its rows from an insert: no row id (it
+      // counts the rows) and no constraint text (a UNIQUE error would confirm someone else's value).
+      const blind = !allows(policy[b.table], 'select');
       if (b.op === 'insert') {
         const v = values(cols, b.values);
-        r = db.prepare(`INSERT INTO ${t} (${v.keys.map(quote).join(', ')}) VALUES (${v.keys.map(() => '?').join(', ')})`).run(...v.args);
+        try {
+          r = db.prepare(`INSERT INTO ${t} (${v.keys.map(quote).join(', ')}) VALUES (${v.keys.map(() => '?').join(', ')})`).run(...v.args);
+        } catch (e) {
+          if (blind && !e.status) throw httpErr(400, 'The row was not accepted: a value is missing or not allowed');
+          throw e;
+        }
+        if (blind) return { changes: Number(r.changes) };
       } else {
         const w = filters(db, cols, b.where);
         if (!w.args.length) throw httpErr(400, `${b.op} needs at least one filter`);
@@ -173,16 +181,20 @@ export default definePlugin({
   name: 'sqlite',
   version: '1.0.0',
   description: 'A SQLite database for the space’s own pages, MCP tools and snapshots tied to versions.',
-  // Agents with `db` may switch it on and set these. Letting viewers change rows (read+insert or
-  // read+write) reaches anyone who can open the page, share-link viewers included, so it also takes `share`.
-  // Judged on the space's state before and after: re-enabling the plugin over tables a person had made
-  // writable opens them again, so it needs `share` too. Closing anything needs only `db`.
+  // Agents with `db` may switch it on and set these. Whatever pages can do reaches anyone who can open
+  // them, share-link viewers included. So `db` alone may only open a closed table for reading (off -> read)
+  // or narrow access; any other widening (letting pages add or change rows, or read a table they could only
+  // insert into) also takes `share`. Judged on the space's state before and after, so switching the plugin
+  // back on over access a person had granted counts as granting it again.
   agent: {
     perm: 'db',
     needs: ({ before, after }) => {
-      const writable = (st) => new Set(st.enabled ? Object.keys(st.settings.tables ?? {}).filter((t) => writes(st.settings.tables[t])) : []);
-      const was = writable(before);
-      return [...writable(after)].some((t) => !was.has(t)) ? ['share'] : [];
+      const ops = (st, t) => new Set(st.enabled ? ALLOW[st.settings.tables?.[t]] ?? [] : []);
+      for (const t of Object.keys(after.settings.tables ?? {})) {
+        const was = ops(before, t), gained = [...ops(after, t)].filter((op) => !was.has(op));
+        if (gained.length && !(was.size === 0 && gained.length === 1 && gained[0] === 'select')) return ['share'];
+      }
+      return [];
     },
   },
   spaceSettings: {
