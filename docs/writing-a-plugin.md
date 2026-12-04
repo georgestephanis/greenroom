@@ -34,7 +34,7 @@ export default definePlugin({
 - **`agent`** (optional) lets agents switch the plugin on for a space and change its settings through the `configure_plugin`
   MCP tool: `{ perm, needs }`. `perm` is the permission that takes (`db` for sqlite; `read` is not allowed). `needs({ before, after })`
   gets the space's state before and after the change, each `{ enabled, settings }`, and returns any further permissions it
-  calls for; sqlite asks for `share` when a table becomes writable from pages, including by switching the plugin back on. Leave `agent` out and only a person can configure the plugin, from the space page. Map settings sent this way
+  calls for; sqlite asks for `share` when pages gain a way to add or change rows in a table, including by switching the plugin back on. Leave `agent` out and only a person can configure the plugin, from the space page. Map settings sent this way
   merge per key, and `"off"` removes a key.
 - **`register(ctx)`** runs once, and must stay cheap: declare hooks, open nothing. Do heavy work (opening a database) inside a hook, on first use.
 

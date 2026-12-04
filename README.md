@@ -34,6 +34,10 @@ The [read-only tour](https://georgestephanis.github.io/greenroom/) is built by `
 
 This release covers milestones M0–M6: the core, OAuth and MCP, client sharing (share links, passwords, expiry, view tracking, branding), portability (export and import), and plugins (an API, a `sqlite` plugin and a `watermark` reference plugin; see [docs/writing-a-plugin.md](docs/writing-a-plugin.md)), and people (SMTP, domain self-signup, offboarding, email re-confirmation). Subdomain mode and a publishing CLI are not built yet.
 
+## For agents
+
+[`skills/greenroom/SKILL.md`](skills/greenroom/SKILL.md) is a skill for agents that publish here: choosing between a static page and a database-backed one, the sqlite tools and their limits, and worked examples: a [page an agent refreshes](examples/status-page/), a [shared checklist](examples/shared-checklist/), and forms whose answers stay private: a [contact form](examples/contact-form/), a [survey with live totals](examples/survey/) and a [petition](examples/petition/) that shows only the latest five names. `test/examples.test.js` runs each one against a real instance.
+
 ## Run it
 
 ```bash

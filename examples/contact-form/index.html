@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contact us</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#1d2433;background:#f7f8fa}
+main{max-width:560px;margin:0 auto;padding:40px 20px}h1{font-size:24px;margin:0 0 16px}
+label{display:block;margin:0 0 12px;font-weight:500}input,select,textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:8px 10px;border:1px solid #cdd2db;border-radius:8px;font:inherit}
+textarea{min-height:120px}button{padding:10px 16px;border:0;border-radius:8px;background:#2f5bea;color:#fff;font:inherit;cursor:pointer}
+.ok{padding:14px;background:#dff3e6;border-radius:8px}#err{color:#b00020;margin-top:12px}
+</style></head><body><main>
+<h1>Contact us</h1>
+<form id="f">
+  <label>Name <input name="name" required maxlength="100" autocomplete="name"></label>
+  <label>Email <input name="email" type="email" required maxlength="200" autocomplete="email"></label>
+  <label>Topic <select name="topic"><option>Question</option><option>Feedback</option><option>Something's broken</option></select></label>
+  <label>Message <textarea name="message" required maxlength="4000"></textarea></label>
+  <button>Send</button>
+</form>
+<p id="err"></p>
+</main>
+<script src="_gr/db.js"></script>
+<script>
+// The messages table is insert-only to pages: this form can add a message but nothing can read one back.
+document.getElementById('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, v = Object.fromEntries(new FormData(f));
+  try {
+    await window.greenroom.db.insert('messages', { name: v.name.trim(), email: v.email.trim(), topic: v.topic, message: v.message.trim() });
+    f.outerHTML = '<p class="ok">Thanks. Your message has been sent.</p>';
+  } catch (e) { document.getElementById('err').textContent = 'Could not send: ' + e.message; }
+});
+</script></body></html>

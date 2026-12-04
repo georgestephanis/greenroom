@@ -24,7 +24,7 @@ Who can see a space:
 - Making a space Public needs a person in the dashboard; no tool does it.
 
 Plugins (where an admin has enabled them):
-- configure_plugin switches a plugin on for a space and changes its settings, for plugins that allow agents to. The sqlite plugin needs the db permission; making a table writable from pages (read+insert or read+write) also needs share, because anyone who can open the page can then change it.
+- configure_plugin switches a plugin on for a space and changes its settings, for plugins that allow agents to. The sqlite plugin needs the db permission; letting pages add or change rows (insert, read+insert or read+write) also needs share, because anyone who can open the page can then do it. An insert-only table plus read-only views (counts, the latest few rows) suits forms whose answers stay private.
 - Pages reach the sqlite database with <script src="_gr/db.js"></script>, then window.greenroom.db.select/insert/update/delete(table, …). Each table is off to pages until its access is set.
 
 If a tool says this connection needs a permission or space it doesn't have, ask the person to approve the wider access when your client prompts them to sign in again, or to change it on ${origin}/access.`;
@@ -58,7 +58,7 @@ export function llmsTxt(origin, { dcr = false } = {}) {
 - \`space:{slug}\`: one space the agent may use; \`spaces:create\`: may create spaces (each one joins its access).
 - \`read\` (list and read files, history, diffs), \`publish\` (publish and roll back), \`share\` (create and revoke share links), \`export\` (download a space as a zip), \`db\` (the per-space SQLite plugin, where enabled).
 - People, not agents, invite members, mint tokens, change instance settings (including which plugins are installed and enabled) and make spaces Public.
-- Agents may switch a plugin on for a space and change its settings with \`configure_plugin\`, where the plugin allows it. For sqlite that needs \`db\`, plus \`share\` to make a table writable from pages.
+- Agents may switch a plugin on for a space and change its settings with \`configure_plugin\`, where the plugin allows it. For sqlite that needs \`db\`, plus \`share\` to let pages add or change rows.
 
 ## Making pages that work here
 

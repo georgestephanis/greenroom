@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared checklist</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#1d2433;background:#f7f8fa}
+main{max-width:640px;margin:0 auto;padding:40px 20px}
+h1{font-size:24px;margin:0 0 4px}.sub{color:#5b6475;margin:0 0 20px}
+ul{list-style:none;margin:0;padding:0;background:#fff;border:1px solid #e3e6ec;border-radius:10px}
+li{display:flex;gap:10px;align-items:baseline;padding:10px 14px;border-top:1px solid #e3e6ec}li:first-child{border-top:0}
+li.done .t{text-decoration:line-through;color:#5b6475}.m{margin-left:auto;font-size:12px;color:#5b6475}
+form{display:flex;gap:8px;margin-top:14px}input[type=text]{flex:1;padding:8px 10px;border:1px solid #cdd2db;border-radius:8px;font:inherit}
+button{padding:8px 14px;border:0;border-radius:8px;background:#2f5bea;color:#fff;font:inherit;cursor:pointer}
+#err{color:#b00020;margin-top:12px}
+</style></head><body><main>
+<h1>Shared checklist</h1>
+<p class="sub">Stored in this space's database, so everyone who opens the page sees the same list.</p>
+<ul id="list"><li>Loading…</li></ul>
+<form id="add"><input type="text" id="item" placeholder="New item" required maxlength="200"><button>Add</button></form>
+<div id="err"></div>
+</main>
+<script src="_gr/db.js"></script>
+<script>
+const db = window.greenroom && window.greenroom.db;
+const list = document.getElementById('list'), err = document.getElementById('err');
+const show = (e) => { err.textContent = String(e.message || e); };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const stamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+async function load() {
+  try {
+    // select returns 100 rows unless told otherwise; page through so long lists stay whole.
+    let rows = [];
+    for (let offset = 0; ; offset += 1000) {
+      const page = await db.select('checklist', { order: [{ col: 'id' }], limit: 1000, offset });
+      rows = rows.concat(page);
+      if (page.length < 1000) break;
+    }
+    list.innerHTML = rows.map((r) => `<li class="${r.done ? 'done' : ''}"><input type="checkbox" data-id="${r.id}" ${r.done ? 'checked' : ''}><span class="t">${esc(r.item)}</span><span class="m">${esc(r.updated_at)}</span></li>`).join('') || '<li>No items yet.</li>';
+    err.textContent = '';
+  } catch (e) { list.innerHTML = ''; show(e); }
+}
+list.addEventListener('change', async (ev) => {
+  const id = Number(ev.target.dataset.id);
+  // update and delete need at least one filter: the browser API never changes a whole table at once.
+  try { await db.update('checklist', { done: ev.target.checked ? 1 : 0, updated_at: stamp() }, [{ col: 'id', op: '=', value: id }]); load(); }
+  catch (e) { ev.target.checked = !ev.target.checked; show(e); }
+});
+document.getElementById('add').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const box = document.getElementById('item');
+  try { await db.insert('checklist', { item: box.value.trim(), updated_at: stamp() }); box.value = ''; load(); }
+  catch (e) { show(e); }
+});
+if (db) load(); else show('The database script did not load.');
+</script></body></html>

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Petition: keep the library open late</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#1d2433;background:#f7f8fa}
+main{max-width:600px;margin:0 auto;padding:40px 20px}h1{font-size:24px;margin:0 0 8px}h2{font-size:17px;margin:28px 0 8px}
+.count{font-size:32px;font-weight:700}.sub{color:#5b6475}
+label{display:block;margin:0 0 12px;font-weight:500}input,textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:8px 10px;border:1px solid #cdd2db;border-radius:8px;font:inherit}
+button{padding:10px 16px;border:0;border-radius:8px;background:#2f5bea;color:#fff;font:inherit;cursor:pointer}
+ul{list-style:none;padding:0;margin:0;background:#fff;border:1px solid #e3e6ec;border-radius:10px}li{padding:8px 14px;border-top:1px solid #e3e6ec}li:first-child{border-top:0}
+.when{color:#5b6475;font-size:12px;margin-left:6px}.ok{padding:12px;background:#dff3e6;border-radius:8px}#err{color:#b00020}
+</style></head><body><main>
+<h1>Keep the library open until 9pm</h1>
+<p class="sub">Add your name. Only your name is shown; your email and comment go to the organisers.</p>
+<p><span class="count" id="total">…</span> <span class="sub">people have signed</span></p>
+<form id="f">
+  <label>Name (shown) <input name="name" required maxlength="80" autocomplete="name"></label>
+  <label>Email (private) <input name="email" type="email" required maxlength="200" autocomplete="email"></label>
+  <label>Town (private) <input name="city" maxlength="80"></label>
+  <label>Why it matters to you (private, optional) <textarea name="comment" maxlength="2000"></textarea></label>
+  <button>Sign</button>
+</form>
+<p id="err"></p>
+<h2>Latest signatures</h2>
+<ul id="recent"><li>Loading…</li></ul>
+</main>
+<script src="_gr/db.js"></script>
+<script>
+// signatures is insert-only to pages. The page reads two views: petition_recent (name and time of the
+// latest five) and petition_total (one count). Emails, towns and comments never reach the browser.
+const db = window.greenroom.db;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function show() {
+  const [[t], recent] = await Promise.all([db.select('petition_total'), db.select('petition_recent')]);
+  document.getElementById('total').textContent = t.signed.toLocaleString();
+  document.getElementById('recent').innerHTML = recent.map((r) => `<li>${esc(r.name)}<span class="when">${esc(r.created_at)} UTC</span></li>`).join('') || '<li>Be the first to sign.</li>';
+}
+document.getElementById('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const v = Object.fromEntries(new FormData(ev.target));
+  try {
+    await db.insert('signatures', { name: v.name.trim(), email: v.email.trim(), city: v.city.trim() || null, comment: v.comment.trim() || null });
+    ev.target.outerHTML = '<p class="ok">Thank you for signing.</p>';
+    show();
+  } catch (e) { document.getElementById('err').textContent = 'Could not sign: ' + e.message; }
+});
+show().catch((e) => { document.getElementById('recent').innerHTML = `<li>Could not load: ${esc(e.message)}</li>`; });
+</script></body></html>

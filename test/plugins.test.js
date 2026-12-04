@@ -262,6 +262,57 @@ test('configure_plugin: nothing changes for a plugin the instance has not enable
   assert.equal(stranger.status, 403, 'scope is checked before the plugin is looked up');
 });
 
+test('sqlite: an insert-only table takes rows from pages but never shows them; a view shows only what it selects', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['publish', 'db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: [
+    'CREATE TABLE signatures (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL)',
+    'CREATE VIEW recent AS SELECT name FROM signatures ORDER BY id DESC LIMIT 2',
+    'CREATE VIEW total AS SELECT count(*) AS n FROM signatures',
+  ] });
+  const set = await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { signatures: 'insert', recent: 'read', total: 'read+write' } } });
+  assert.equal(sc(set).settings.tables.signatures, 'insert');
+  const dt = await docToken(admin);
+  for (const [name, email] of [['Ann', 'a@x.test'], ['Bo', 'b@x.test'], ['Cy', 'c@x.test']]) {
+    assert.equal((await api(t, dt, { op: 'insert', table: 'signatures', values: { name, email } })).status, 200);
+  }
+  assert.equal((await api(t, dt, { op: 'select', table: 'signatures' })).status, 403, 'insert-only: no reading back');
+  assert.equal((await api(t, dt, { op: 'update', table: 'signatures', values: { name: 'x' }, where: [{ col: 'id', op: '=', value: 1 }] })).status, 403);
+  assert.deepEqual((await (await api(t, dt, { op: 'select', table: 'recent' })).json()).rows, [{ name: 'Cy' }, { name: 'Bo' }], 'the view has names only');
+  assert.equal((await (await api(t, dt, { op: 'select', table: 'total' })).json()).rows[0].n, 3);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'total', values: { n: 9 } })).status, 403, 'a view is never written, whatever its level');
+  const listed = (await (await api(t, dt, { op: 'tables' })).json()).tables;
+  assert.deepEqual(listed.map((x) => [x.name, x.access, !!x.view]), [['recent', 'read', true], ['signatures', 'insert', false], ['total', 'read+write', true]]);
+  const schema = sc(await mcp(t, tok, 'db_schema', { slug: 'demo' })).tables;
+  assert.ok(schema.find((x) => x.name === 'recent').view, 'db_schema marks views');
+  // insert-only still lets viewers add rows, so making a table insert-only needs share like the other write levels
+  const dbOnly = await token(admin, ['db', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE more (x)' });
+  assert.equal((await mcp(t, dbOnly, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { more: 'insert' } } })).status, 403);
+  // ...and db alone can never widen a private insert-only table: not to read, not to write
+  for (const level of ['read', 'read+insert', 'read+write']) {
+    assert.equal((await mcp(t, dbOnly, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { signatures: level } } })).status, 403, level);
+  }
+  assert.equal(t.plugins.settings(t.store.space('demo'), 'sqlite').tables.signatures, 'insert');
+  assert.equal((await mcp(t, dbOnly, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { recent: 'off' } } })).status, 200, 'narrowing needs only db');
+});
+
+test('sqlite: an insert into a table pages cannot read reveals nothing about its rows', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['publish', 'db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: ['CREATE TABLE signers (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE)', "INSERT INTO signers (email) VALUES ('known@example.test')"] });
+  await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { signers: 'insert' } } });
+  const dt = await docToken(admin);
+  const ok = await (await api(t, dt, { op: 'insert', table: 'signers', values: { email: 'new@example.test' } })).json();
+  assert.deepEqual(ok, { changes: 1 }, 'no row id: it would count the rows');
+  const dup = await api(t, dt, { op: 'insert', table: 'signers', values: { email: 'known@example.test' } });
+  assert.equal(dup.status, 400);
+  assert.doesNotMatch((await dup.json()).error, /UNIQUE|signers\.email/, 'no constraint text: it would confirm the value exists');
+  // a table pages can read still returns the row id
+  await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { signers: 'read+insert' } } });
+  assert.equal(typeof (await (await api(t, dt, { op: 'insert', table: 'signers', values: { email: 'third@example.test' } })).json()).lastInsertRowid, 'number');
+});
+
 test('sqlite: the doc token is bound to the viewer, re-checked on every call', async (x) => {
   const { t, admin } = await world(x);
   const tok = await token(admin, ['publish', 'db', 'read']);
