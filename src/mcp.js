@@ -134,24 +134,31 @@ export function createMcp({ store, db, plugins }) {
     },
     // Only plugins that declare `agent` can be configured here; the rest stay a person's call in the dashboard.
     configure_plugin: (cred, a) => {
+      space(cred, a.slug); // scope first, so a credential can't probe which plugins are installed
       const name = String(a.plugin || '');
       const ag = plugins.agent(name);
       if (!ag) throw httpErr(403, plugins.installed(name) ? `Only a person can configure the ${name} plugin, from the space page` : 'No such plugin');
       const s = space(cred, a.slug, ag.perm);
+      if (!plugins.instanceEnabled(name)) throw httpErr(409, 'An admin has to enable this plugin for the instance first');
       if (a.enabled !== undefined && typeof a.enabled !== 'boolean') throw httpErr(400, 'enabled must be true or false');
+      const spec = plugins.spec(name), cur = plugins.settings(s, name);
       let settings;
       if (a.settings !== undefined) {
         if (!a.settings || typeof a.settings !== 'object' || Array.isArray(a.settings)) throw httpErr(400, 'settings must be an object');
         // Map settings merge per key, so changing one table's access leaves the others alone.
-        const spec = plugins.spec(name), cur = plugins.settings(s, name);
         settings = Object.fromEntries(Object.entries(a.settings).map(([k, v]) => {
           if (spec[k]?.type !== 'map' || !v || typeof v !== 'object' || Array.isArray(v)) return [k, v];
           const m = { ...cur[k], ...v };
           for (const key of Object.keys(m)) if (m[key] === 'off') delete m[key];
+          if (Object.keys(m).length > 100) throw httpErr(400, `At most 100 entries in "${k}"; set some to "off" first`);
           return [k, m];
         }));
       }
-      const extra = (ag.needs?.({ enabled: a.enabled, settings: a.settings }) ?? []).filter((p) => !can(cred, p, s.slug));
+      // The plugin judges the change on the whole state before and after, not just the request.
+      const wasOn = plugins.listed(s).includes(name);
+      const before = { enabled: wasOn, settings: cur };
+      const after = { enabled: a.enabled ?? wasOn, settings: { ...cur, ...settings } };
+      const extra = (ag.needs?.({ before, after }) ?? []).filter((p) => !can(cred, p, s.slug));
       if (extra.length) throw insufficient(cred, extra);
       plugins.configure(s, name, { enabled: a.enabled, settings });
       store.log(cred, 'plugin.configured', s.id, { plugin: name, enabled: a.enabled, ...(a.settings && { settings: a.settings }) }, { type: 'space', id: s.id });

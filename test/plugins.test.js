@@ -236,6 +236,32 @@ test('configure_plugin: needs the plugin\'s perm and the space, an instance-enab
   assert.equal((await mcp(t, all, 'configure_plugin', { slug: 'other', plugin: 'sqlite', enabled: true })).status, 403, 'space outside the token');
 });
 
+test('configure_plugin: switching sqlite back on over writable tables needs share', async (x) => {
+  const { t, admin } = await world(x);
+  const db = await token(admin, ['db', 'read']);
+  await mcp(t, db, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE guestbook (x)' });
+  await admin.post('/api/spaces/demo/plugins/sqlite', { settings: { tables: { guestbook: 'read+write' } } }, 'PUT');
+  await admin.post('/api/spaces/demo/plugins/sqlite', { enabled: false }, 'PUT');
+  const r = await mcp(t, db, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', enabled: true });
+  assert.equal(r.status, 403, 're-enabling reopens guestbook to writes');
+  assert.deepEqual(t.plugins.listed(t.store.space('demo')), ['watermark'], 'still off');
+  const shrink = await mcp(t, db, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', enabled: true, settings: { tables: { guestbook: 'read' } } });
+  assert.equal(sc(shrink).active, true, 'on again with guestbook read-only needs only db');
+  assert.equal((await mcp(t, db, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { snapshots: 'publish' } })).status, 200, 'other settings need only db');
+});
+
+test('configure_plugin: nothing changes for a plugin the instance has not enabled, and agents cannot use the read perm', async (x) => {
+  const { t, admin } = await world(x, { enable: [], on: [] });
+  const all = await token(admin, ['db', 'share', 'read']);
+  const r = await mcp(t, all, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { a: 'read+write' } } });
+  assert.match(r.body.result.content[0].text, /admin/);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').tables, {}, 'settings untouched');
+  const bad = definePlugin({ name: 'loose', agent: { perm: 'read' }, register() {} });
+  await assert.rejects(boot({ plugins: [bad] }), /other than read/);
+  const stranger = await mcp(t, all, 'configure_plugin', { slug: 'nowhere', plugin: 'watermark' });
+  assert.equal(stranger.status, 403, 'scope is checked before the plugin is looked up');
+});
+
 test('sqlite: the doc token is bound to the viewer, re-checked on every call', async (x) => {
   const { t, admin } = await world(x);
   const tok = await token(admin, ['publish', 'db', 'read']);

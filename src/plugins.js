@@ -52,7 +52,8 @@ export function createPlugins({ store, config, installed = [] }) {
   function load(def) {
     if (!def || !NAME.test(def.name ?? '') || typeof def.register !== 'function') throw new Error('plugin needs a lowercase name and register(ctx)');
     if (defs.has(def.name)) throw new Error(`duplicate plugin: ${def.name}`);
-    if (def.agent && (!ALL_PERMS.includes(def.agent.perm) || (def.agent.needs && typeof def.agent.needs !== 'function'))) throw new Error(`plugin ${def.name}: agent needs a known perm and an optional needs()`);
+    // `read` is refused: configuring is a write, and read-only credentials pass every `read` check.
+    if (def.agent && (!ALL_PERMS.includes(def.agent.perm) || def.agent.perm === 'read' || (def.agent.needs && typeof def.agent.needs !== 'function'))) throw new Error(`plugin ${def.name}: agent needs a known perm other than read, and an optional needs()`);
     const p = { def, routes: [], transforms: [], tools: new Map(), hooks: {}, exporters: [], importers: [], blobs: [] };
     const name = def.name;
     const ctx = {
