@@ -49,6 +49,37 @@ test('status page example: save and load round-trip, revisions, and read-only ta
   assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { rev: 9, pos: 0 } })).status, 403, 'pages cannot write');
 });
 
+test('status page example: case-only renames, dropped lists, and failures that must not look like "nothing saved"', async (x) => {
+  const { t, token } = await world(x, ['publish', 'db', 'read']);
+  const db = connect({ url: t.base, token, slug: 'demo' });
+  await db.save({ title: 'A', tasks: [{ Title: 'one' }], risks: [{ what: 'r' }] });
+  const renamed = { title: 'A', tasks: [{ title: 'one' }] };
+  await db.save(renamed);
+  assert.deepStrictEqual(await db.load(), renamed, 'Title -> title is the same SQLite column; it follows the new spelling');
+  await assert.rejects(db.save({ tasks: [{ a: 1, A: 2 }] }), /differ only in case/);
+  await assert.rejects(db.save({ Page: [] }), /reserved/);
+  await db.save(renamed); await db.save(renamed);
+  assert.equal((await db.query('SELECT count(*) AS n FROM risks'))[0].n, 0, 'a dropped list is pruned with the rest');
+  const settings = (await mcp(t, token, 'db_schema', { slug: 'demo' })).structuredContent.tables.find((x) => x.name === 'risks');
+  assert.equal(settings.access, 'off', 'and closed to pages once empty');
+
+  const bad = connect({ url: t.base, token: 'gra_not_a_token', slug: 'demo' });
+  await assert.rejects(bad.load(), 'a bad token is an error, not "nothing saved"');
+});
+
+test('status page example: the script runs from a path with a space in it', async (x) => {
+  const { t, token } = await world(x, ['publish', 'db', 'read']);
+  const os = await import('node:os');
+  const dir = fs.mkdtempSync(os.default.tmpdir() + '/status page ');
+  x.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.copyFileSync(new URL('../examples/status-page/status-db.mjs', import.meta.url), dir + '/status-db.mjs');
+  fs.writeFileSync(dir + '/data.json', JSON.stringify({ title: 'From the CLI', items: [1, 2] }));
+  const env = { ...process.env, GREENROOM_URL: t.base, GREENROOM_TOKEN: token };
+  const out = await new Promise((res, rej) => import('node:child_process').then(({ execFile }) =>
+    execFile(process.execPath, [dir + '/status-db.mjs', 'save', 'demo', dir + '/data.json', 'cli'], { env }, (e, so, se) => (e ? rej(new Error(se)) : res(so)))));
+  assert.match(out, /saved revision 1/);
+});
+
 test('shared checklist example: a read+write table needs db and share, then the page writes rows', async (x) => {
   const { t, admin, token } = await world(x, ['publish', 'db', 'share', 'read']);
   const dbOnly = (await (await admin.post('/api/tokens', { name: 'db only', spaces: ['demo'], perms: ['db', 'read'] })).json()).token;

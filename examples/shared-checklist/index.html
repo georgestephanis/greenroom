@@ -27,7 +27,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const stamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 async function load() {
   try {
-    const rows = await db.select('checklist', { order: [{ col: 'id' }] });
+    // select returns 100 rows unless told otherwise; page through so long lists stay whole.
+    let rows = [];
+    for (let offset = 0; ; offset += 1000) {
+      const page = await db.select('checklist', { order: [{ col: 'id' }], limit: 1000, offset });
+      rows = rows.concat(page);
+      if (page.length < 1000) break;
+    }
     list.innerHTML = rows.map((r) => `<li class="${r.done ? 'done' : ''}"><input type="checkbox" data-id="${r.id}" ${r.done ? 'checked' : ''}><span class="t">${esc(r.item)}</span><span class="m">${esc(r.updated_at)}</span></li>`).join('') || '<li>No items yet.</li>';
     err.textContent = '';
   } catch (e) { list.innerHTML = ''; show(e); }

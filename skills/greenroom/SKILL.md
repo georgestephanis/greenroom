@@ -60,16 +60,19 @@ Rules that shape how you write SQL:
 ```html
 <script src="_gr/db.js"></script>
 <script>
+(async () => {  // a classic script (db.js needs document.currentScript), so no top-level await
   const db = window.greenroom.db;
   const rows = await db.select('tasks', { where: [{ col: 'status', op: '=', value: 'open' }], order: [{ col: 'id' }], limit: 1000, offset: 0 });
   await db.insert('notes', { body: 'Hello' });                                  // insert, read+insert or read+write
   await db.update('tasks', { done: 1 }, [{ col: 'id', op: '=', value: 7 }]);     // read+write
   await db.delete('tasks', [{ col: 'id', op: '=', value: 7 }]);                  // read+write
+})();
 </script>
 ```
 
 - Pages never send SQL. Filters are `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, joined with AND.
-- `select` returns at most 1000 rows; page with `offset`.
+- `select` returns 100 rows unless you pass `limit` (at most 1000). Page with `offset` whenever a table
+  can grow past that, or rows silently go missing.
 - `update` and `delete` need at least one filter.
 - A table set to `off` is invisible to pages, as if it didn't exist.
 - **Views** take an access level like tables, and pages can only ever read them. A view is how a page shows part of a table it can't read: counts, averages, the latest few rows, chosen columns.

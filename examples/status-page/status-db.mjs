@@ -15,7 +15,12 @@
 // them), so a refresh can't be one transaction. Each save writes its rows under a new `rev`, reads them
 // back, then flips meta.rev in one small statement. A page that loads mid-save still sees the old revision.
 
+// SQLite names are case-insensitive, so every check on names compares them lowercased.
+import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+
 const RESERVED = new Set(['rev', 'pos', '_item']);
+const lc = (s) => s.toLowerCase();
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const quote = (name) => {
   if (!IDENT.test(name)) throw new Error(`Not usable as a column or table name: ${name}`);
@@ -56,15 +61,22 @@ export function connect({ url = process.env.GREENROOM_URL, token = process.env.G
   /** Insert rows of one list: one INSERT per chunk, adding a column the first time a field appears. */
   async function insertList(table, rev, items) {
     await exec(`CREATE TABLE IF NOT EXISTS ${quote(table)} (rev INTEGER NOT NULL, pos INTEGER NOT NULL, _item TEXT, PRIMARY KEY (rev, pos))`);
-    const have = new Set(await columns(table));
-    const fields = [];
+    const have = new Map((await columns(table)).map((c) => [lc(c), c]));
+    const fields = [], seen = new Map();
     for (const it of items) {
       if (it && typeof it === 'object' && !Array.isArray(it)) for (const k of Object.keys(it)) {
-        if (RESERVED.has(k)) throw new Error(`"${k}" is reserved; rename that field in ${table}`);
-        if (!fields.includes(k)) fields.push(k);
+        if (RESERVED.has(lc(k))) throw new Error(`"${k}" is reserved; rename that field in ${table}`);
+        if (seen.has(lc(k)) && seen.get(lc(k)) !== k) throw new Error(`"${seen.get(lc(k))}" and "${k}" in ${table} differ only in case; SQLite treats them as one column`);
+        if (!seen.has(lc(k))) { seen.set(lc(k), k); fields.push(k); }
       }
     }
-    for (const k of fields) if (!have.has(k)) await exec(`ALTER TABLE ${quote(table)} ADD COLUMN ${quote(k)} TEXT`);
+    for (const k of fields) {
+      const existing = have.get(lc(k));
+      if (existing === undefined) await exec(`ALTER TABLE ${quote(table)} ADD COLUMN ${quote(k)} TEXT`);
+      // A column made as "Title" serves a field now called "title": SQLite matches either spelling, and
+      // load() reads the field name back from the row, so rename the column to the new spelling.
+      else if (existing !== k) await exec(`ALTER TABLE ${quote(table)} RENAME COLUMN ${quote(existing)} TO ${quote(k)}`);
+    }
     const cols = ['rev', 'pos', '_item', ...fields];
     const per = Math.max(1, Math.floor(30000 / cols.length)); // stay under SQLite's limit on ? parameters
     for (let i = 0; i < items.length; i += per) {
@@ -80,7 +92,12 @@ export function connect({ url = process.env.GREENROOM_URL, token = process.env.G
 
   async function load(rev) {
     if (rev === undefined) {
-      const m = await query("SELECT value FROM meta WHERE key = 'rev'").catch(() => []);
+      // Only "plugin off", "no database yet" and "no meta table yet" mean nothing was saved; a bad token or
+      // URL must fail loudly.
+      const m = await query("SELECT value FROM meta WHERE key = 'rev'").catch((e) => {
+        if (/no database yet|no such table: meta|plugin is not enabled on this space/i.test(e.message)) return [];
+        throw e;
+      });
       if (!m.length) return null;
       rev = Number(m[0].value);
     }
@@ -107,13 +124,14 @@ export function connect({ url = process.env.GREENROOM_URL, token = process.env.G
     const cur = await query("SELECT value FROM meta WHERE key = 'rev'");
     const rev = cur.length ? Number(cur[0].value) + 1 : 1;
     const lists = Object.keys(data).filter((k) => Array.isArray(data[k]));
-    if (lists.includes('page') || lists.includes('meta')) throw new Error('"page" and "meta" are reserved top-level keys');
+    if (lists.some((k) => ['page', 'meta'].includes(lc(k)))) throw new Error('"page" and "meta" are reserved top-level keys');
     lists.forEach(quote);
+    if (new Set(lists.map(lc)).size !== lists.length) throw new Error('Two top-level lists differ only in case; SQLite treats them as one table');
     const tables = ['page', ...lists];
     // Clear leftovers of a save that stopped half-way at this same revision.
     for (const t of tables) await exec(`DELETE FROM ${quote(t)} WHERE rev = ?`, [rev]).catch(() => {});
     const scalars = Object.entries(data).filter(([k]) => !lists.includes(k));
-    if (scalars.some(([k]) => k === '_lists')) throw new Error('"_lists" is a reserved key');
+    if (scalars.some(([k]) => lc(k) === '_lists')) throw new Error('"_lists" is a reserved key');
     const pageRows = [...scalars, ['_lists', lists]];
     await exec(`INSERT INTO page (rev, key, value) VALUES ${pageRows.map(() => '(?,?,?)').join(',')}`,
       pageRows.flatMap(([k, v]) => [rev, k, JSON.stringify(v)]));
@@ -127,7 +145,17 @@ export function connect({ url = process.env.GREENROOM_URL, token = process.env.G
     await exec("INSERT INTO meta (key, value) VALUES ('rev', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [String(rev)]);
     await exec("INSERT INTO meta (key, value) VALUES ('saved', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       [JSON.stringify({ rev, note, at: new Date().toISOString() })]);
-    for (const t of tables) await exec(`DELETE FROM ${quote(t)} WHERE rev < ?`, [rev - 2]); // keep two back
+    // Keep two revisions back. Prune every list table this space has ever had, so a list dropped from the
+    // data doesn't linger; once it has no rows left, close it to pages.
+    const known = await query("SELECT value FROM meta WHERE key = 'lists'");
+    const ever = [...new Set([...(known.length ? JSON.parse(known[0].value) : []), ...lists])];
+    for (const t of ['page', ...ever]) await exec(`DELETE FROM ${quote(t)} WHERE rev < ?`, [rev - 2]).catch(() => {});
+    const gone = ever.filter((t) => !lists.includes(t));
+    const empty = [];
+    for (const t of gone) if (!(await query(`SELECT 1 FROM ${quote(t)} LIMIT 1`).catch(() => [])).length) empty.push(t);
+    if (empty.length) await call('configure_plugin', { plugin: 'sqlite', settings: { tables: Object.fromEntries(empty.map((t) => [t, 'off'])) } });
+    await exec("INSERT INTO meta (key, value) VALUES ('lists', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      [JSON.stringify(ever.filter((t) => !empty.includes(t)))]);
     return rev;
   }
 
@@ -141,7 +169,8 @@ function canon(v) {
   return v;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run as a script (also when its path has spaces or goes through a symlink).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [cmd, slug, file, note] = process.argv.slice(2);
   const db = connect({ slug });
   if (cmd === 'save' && file) {
