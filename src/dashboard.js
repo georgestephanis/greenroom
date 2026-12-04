@@ -193,7 +193,7 @@ function pluginsCard(cred, space, rows) {
 <h3>${esc(p.name)}</h3><small>${esc(p.description)}</small>
 <input type="hidden" name="enabled" value="0"><label class="check"><input type="checkbox" name="enabled" value="1"${p.enabled ? ' checked' : ''}> On for this space</label>
 ${Object.entries(p.spec).map(([k, sp]) => (sp.type === 'map' && sp.flags && Array.isArray(p.keys?.[k]) ? flagTable(p, k, sp) : `<label>${esc(sp.label || k)} ${input(p, k, sp)}</label>`)).join('')}<button>Save</button></form>
-${p.downloads?.length ? `<p class="downloads"><strong>Download</strong> ${p.downloads.map((d) => `<a href="/spaces/${esc(space.slug)}/plugins/${esc(p.name)}/download?key=${encodeURIComponent(d.key)}" download>${esc(d.label)}</a>`).join(' · ')}</p>` : ''}`).join('')}</section>`;
+${p.downloads?.length ? `<p class="downloads"><strong>Download</strong> ${p.downloads.map((d) => `<a href="/spaces/${esc(space.slug)}/plugins/${esc(p.name)}/download?${d.all ? 'all=1' : `key=${encodeURIComponent(d.key)}`}" download>${esc(d.label)}</a>`).join(' · ')}</p>` : ''}`).join('')}</section>`;
 }
 
 // A map setting the plugin can list keys for (sqlite: its tables and views), drawn as one row per key with

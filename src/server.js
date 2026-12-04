@@ -75,18 +75,19 @@ export function createApp(overrides = {}) {
     active: store.linkLive(space, g), view_count: g.view_count, first_viewed_at: g.first_viewed_at, last_viewed_at: g.last_viewed_at, created_at: g.created_at,
   });
 
-  // What the dashboard and GET /api/spaces/:slug/plugins show for a space.
-  const pluginRows = (space) => {
-    const on = plugins.listed(space);
+  // What the dashboard and GET /api/spaces/:slug/plugins show for a space. A plugin's table names and
+  // downloads only for a credential that may use the space's database, and only while the plugin is active.
+  const pluginRows = (space, cred) => {
+    const on = plugins.listed(space), live = plugins.active(space), dbOk = can(cred, 'db', space.slug);
     return [
       ...plugins.names().map((n) => ({ ...plugins.info(n), installed: true, instance_enabled: plugins.instanceEnabled(n), enabled: on.includes(n), settings: plugins.settings(space, n), spec: plugins.spec(n),
-        ...(on.includes(n) && { keys: plugins.keys(space, n), downloads: plugins.downloads(space, n) }) })),
+        ...(live.includes(n) && dbOk && { keys: plugins.keys(space, n), downloads: plugins.downloads(space, n) }) })),
       ...on.filter((n) => !plugins.installed(n)).map((n) => ({ name: n, installed: false, instance_enabled: false, enabled: true, settings: {}, spec: {} })),
     ];
   };
   const flag = (v) => (Array.isArray(v) ? flag(v.at(-1)) : v === undefined ? undefined : v === true || v === '1' || v === 'true'); // last wins: an unchecked box falls back to its hidden 0
   // The dashboard form sends one s_{key} field per setting; JSON callers send `settings` directly.
-  const formSettings = (spec, body) => {
+  const formSettings = (spec, body, current) => {
     const out = {};
     for (const [k, sp] of Object.entries(spec)) {
       const v = body[`s_${k}`];
@@ -95,17 +96,18 @@ export function createApp(overrides = {}) {
         : sp.type === 'map' ? Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/))) : v;
     }
     // A map drawn as checkboxes: s_{k}.rows lists the rows shown, s_{k}.row.{key} the boxes ticked on each
-    // (names can't hold '.', so these never collide with a key).
+    // (the marker is s_{k}.rows and every row field has .row., so a key with dots in it can't collide).
     // Each row becomes the first value whose flags cover everything ticked; nothing ticked drops the key.
+    // Only the rows shown change: a key someone set since the page was drawn keeps its value.
     for (const [k, sp] of Object.entries(spec)) {
       if (sp.type !== 'map' || !sp.valueFlags || body[`s_${k}.rows`] === undefined) continue;
-      const map = {};
+      const map = { ...(current?.[k] ?? {}) };
       for (const key of [].concat(body[`s_${k}.rows`]).map(String)) {
         const ticked = [].concat(body[`s_${k}.row.${key}`] ?? []).map(String);
-        if (!ticked.length) continue;
+        if (!ticked.length) { delete map[key]; continue; }
         const value = sp.values.find((val) => ticked.every((f) => (sp.valueFlags[val] ?? []).includes(f)));
         if (value === undefined) throw httpErr(400, `No access level allows ${ticked.join(' + ')} on ${key}`);
-        if (value !== 'off') map[key] = value;
+        if (value === 'off') delete map[key]; else map[key] = value;
       }
       out[k] = map;
     }
@@ -349,13 +351,13 @@ export function createApp(overrides = {}) {
         }
         // Per-space plugin switches and settings over HTTP are a person's call: session only. Agents use the
         // configure_plugin MCP tool instead, which only plugins that declare `agent` accept.
-        if (c === 'plugins' && !seg[3] && m === 'GET') return { status: 200, body: { plugins: pluginRows(space) } };
+        if (c === 'plugins' && !seg[3] && m === 'GET') return { status: 200, body: { plugins: pluginRows(space, cred) } };
         if (c === 'plugins' && seg[3] && ['PUT', 'PATCH', 'POST'].includes(m)) {
           requireSession(cred);
           const spec = plugins.spec(seg[3]);
-          plugins.configure(space, seg[3], { enabled: flag(body.enabled), settings: body.settings ?? formSettings(spec, body) });
+          plugins.configure(space, seg[3], { enabled: flag(body.enabled), settings: body.settings ?? formSettings(spec, body, plugins.settings(space, seg[3])) });
           store.log(cred, 'plugin.configured', space.id, { plugin: seg[3], enabled: flag(body.enabled) });
-          return { status: 200, body: { plugins: pluginRows(store.spaceById(space.id)) }, next: `/spaces/${space.slug}#plugins` };
+          return { status: 200, body: { plugins: pluginRows(store.spaceById(space.id), cred) }, next: `/spaces/${space.slug}#plugins` };
         }
         if (c === 'versions' && m === 'GET') return { status: 200, body: { versions: store.versions(space.id).map(pubVersion) } };
         if (c === 'versions' && m === 'POST') {
@@ -501,16 +503,17 @@ export function createApp(overrides = {}) {
     if (m) {
       requireSession(cred);
       const space = store.space(m[1]);
-      if (!space || !plugins.installed(m[2]) || !plugins.listed(space).includes(m[2])) return html(res, 404, ui.notFoundPage(cred));
+      if (!space || !plugins.active(space).includes(m[2])) return html(res, 404, ui.notFoundPage(cred));
       if (!can(cred, 'db', space.slug)) throw httpErr(403, 'Your access cannot read this space\'s database');
-      const d = await plugins.download(space, m[2], url.searchParams.get('key'));
-      store.log(cred, 'plugin.downloaded', space.id, { plugin: m[2], key: url.searchParams.get('key') }, { type: 'space', id: space.id });
+      const all = url.searchParams.get('all') === '1';
+      const d = await plugins.download(space, m[2], url.searchParams.get('key'), { all });
+      store.log(cred, 'plugin.downloaded', space.id, { plugin: m[2], ...(all ? { all } : { key: url.searchParams.get('key') }) }, { type: 'space', id: space.id });
       const safe = String(d.filename).replace(/[^\w.-]+/g, '_');
       try {
         res.writeHead(200, { 'Content-Type': d.type, 'Content-Disposition': `attachment; filename="${safe}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
           'Content-Length': d.file ? fs.statSync(d.file).size : Buffer.byteLength(d.body) });
         if (d.file) await pipeline(fs.createReadStream(d.file), res); else res.end(d.body);
-      } finally { if (d.file) fs.rm(d.file, { force: true }, () => {}); }
+      } finally { if (d.file) fs.rmSync(d.file, { force: true }); }
       return;
     }
     m = /^\/spaces\/([^/]+)(\/diff)?$/.exec(p);
@@ -526,7 +529,7 @@ export function createApp(overrides = {}) {
       const versions = store.versions(space.id);
       const live = versions.find((v) => v.id === space.live_version_id);
       const links = can(cred, 'share', space.slug) ? store.links(space).map((g) => pubLink(req, space, g)) : null;
-      return html(res, 200, ui.spacePage(cred, space, versions, live ? JSON.parse(live.warnings_json || '[]') : [], links, can(cred, 'publish', space.slug) ? pluginRows(space) : []));
+      return html(res, 200, ui.spacePage(cred, space, versions, live ? JSON.parse(live.warnings_json || '[]') : [], links, can(cred, 'publish', space.slug) ? pluginRows(space, cred) : []));
     }
     return html(res, 404, ui.notFoundPage(cred));
   }
