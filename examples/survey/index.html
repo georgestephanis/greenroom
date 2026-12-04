@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quick survey</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#1d2433;background:#f7f8fa}
+main{max-width:600px;margin:0 auto;padding:40px 20px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px}
+.sub{color:#5b6475;margin:0 0 20px}fieldset{border:1px solid #e3e6ec;border-radius:10px;background:#fff;margin:0 0 14px;padding:12px 14px}
+legend{font-weight:600;padding:0 4px}.row{display:flex;gap:14px;flex-wrap:wrap}textarea{width:100%;box-sizing:border-box;min-height:70px;padding:8px;border:1px solid #cdd2db;border-radius:8px;font:inherit}
+button{padding:10px 16px;border:0;border-radius:8px;background:#2f5bea;color:#fff;font:inherit;cursor:pointer}
+.bar{display:grid;grid-template-columns:110px 1fr 70px;gap:8px;align-items:center;margin:4px 0}.track{background:#e8ecf4;border-radius:6px;height:14px}
+.fill{background:#2f5bea;border-radius:6px;height:14px}.n{color:#5b6475;font-size:13px}.ok{padding:12px;background:#dff3e6;border-radius:8px}#err{color:#b00020}
+</style></head><body><main>
+<h1>Quick survey</h1>
+<p class="sub">Two questions. Your comment stays private; only the totals below are shown.</p>
+<form id="f">
+  <fieldset><legend>How useful was the last release? (1 = not at all, 5 = very)</legend>
+    <div class="row" id="ratingInput"></div></fieldset>
+  <fieldset><legend>How did you hear about it?</legend><div class="row" id="channels"></div></fieldset>
+  <fieldset><legend>Anything else? (optional, private)</legend><textarea name="comment" maxlength="2000"></textarea></fieldset>
+  <button>Submit</button>
+</form>
+<p id="err"></p>
+<h2>Results so far</h2>
+<p id="summary" class="n">Loading…</p>
+<div id="ratings"></div>
+<h2>How people heard</h2>
+<div id="channelResults"></div>
+</main>
+<script src="_gr/db.js"></script>
+<script>
+const CHANNELS = ['Email', 'Chat', 'Meeting', 'Word of mouth'];
+const db = window.greenroom.db;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+document.getElementById('ratingInput').innerHTML = [1, 2, 3, 4, 5].map((n) => `<label><input type="radio" name="rating" value="${n}" required> ${n}</label>`).join('');
+document.getElementById('channels').innerHTML = CHANNELS.map((c) => `<label><input type="radio" name="channel" value="${esc(c)}" required> ${esc(c)}</label>`).join('');
+
+const bars = (rows, key, labels) => {
+  const total = rows.reduce((s, r) => s + r.n, 0) || 1;
+  const by = Object.fromEntries(rows.map((r) => [r[key], r.n]));
+  return labels.map((l) => { const n = by[l] || 0, pct = Math.round((n / total) * 100);
+    return `<div class="bar"><span>${esc(l)}</span><div class="track"><div class="fill" style="width:${pct}%"></div></div><span class="n">${n} (${pct}%)</span></div>`; }).join('');
+};
+async function results() {
+  // Only the views are readable; the responses table itself is insert-only.
+  const [[sum], ratings, channels] = await Promise.all([db.select('survey_summary'), db.select('survey_ratings'), db.select('survey_channels')]);
+  document.getElementById('summary').textContent = sum.responses ? `${sum.responses} responses, average rating ${sum.avg_rating} of 5` : 'No responses yet.';
+  document.getElementById('ratings').innerHTML = bars(ratings, 'rating', [5, 4, 3, 2, 1]);
+  document.getElementById('channelResults').innerHTML = bars(channels, 'channel', CHANNELS);
+}
+document.getElementById('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const v = Object.fromEntries(new FormData(ev.target));
+  try {
+    await db.insert('responses', { rating: Number(v.rating), channel: v.channel, comment: v.comment.trim() || null });
+    ev.target.outerHTML = '<p class="ok">Thanks for answering.</p>';
+    results();
+  } catch (e) { document.getElementById('err').textContent = 'Could not submit: ' + e.message; }
+});
+results().catch((e) => { document.getElementById('summary').textContent = 'Could not load results: ' + e.message; });
+</script></body></html>

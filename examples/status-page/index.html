@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project status</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:#1d2433;background:#f7f8fa}
+main{max-width:900px;margin:0 auto;padding:32px 20px 64px}
+h1{margin:0 0 4px;font-size:26px}.sub{color:#5b6475;margin:0 0 20px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e3e6ec;border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:8px 12px;border-top:1px solid #e3e6ec;vertical-align:top}th{background:#f0f2f6;border-top:0;font-size:13px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:#e8ecf4}
+.pill.done{background:#dff3e6}.pill.blocked{background:#fde2e2}.pill.in-progress{background:#fff1d6}
+.tags{color:#5b6475;font-size:12px}ul{padding-left:20px}#err{color:#b00020}
+</style></head><body><main>
+<h1 id="title">Project status</h1>
+<p class="sub" id="updated">Loading…</p>
+<h2>Tasks</h2>
+<table><thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Notes</th></tr></thead><tbody id="tasks"></tbody></table>
+<h2>Open questions</h2>
+<ul id="questions"></ul>
+<p id="err"></p>
+</main>
+<!-- Served by the sqlite plugin; it reads the per-document token greenroom puts in this page. -->
+<script src="_gr/db.js"></script>
+<script>
+// Rebuild the data object that status-db.mjs saved: meta.rev names the revision to show, page holds the
+// scalars (and _lists, the names of the list tables), and each list table holds one row per item with
+// every field stored as JSON. Tables are read-only to pages.
+async function loadData() {
+  const db = window.greenroom && window.greenroom.db;
+  if (!db) throw new Error('The database script did not load.');
+  const all = async (table, rev) => {
+    let out = [];
+    for (let offset = 0; ; offset += 1000) {
+      const rows = await db.select(table, { where: [{ col: 'rev', op: '=', value: rev }], order: [{ col: table === 'page' ? 'key' : 'pos' }], limit: 1000, offset });
+      out = out.concat(rows);
+      if (rows.length < 1000) return out;
+    }
+  };
+  const meta = await db.select('meta', { where: [{ col: 'key', op: '=', value: 'rev' }] });
+  if (!meta.length) throw new Error('Nothing saved yet.');
+  const rev = Number(meta[0].value);
+  const data = {};
+  for (const r of await all('page', rev)) data[r.key] = JSON.parse(r.value);
+  const lists = data._lists || [];
+  delete data._lists;
+  await Promise.all(lists.map(async (t) => {
+    data[t] = (await all(t, rev)).map((r) => {
+      if (r._item !== null) return JSON.parse(r._item);
+      const o = {};
+      for (const k in r) if (!['rev', 'pos', '_item'].includes(k) && r[k] !== null) o[k] = JSON.parse(r[k]);
+      return o;
+    });
+  }));
+  return data;
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+loadData().then((d) => {
+  document.title = d.title || document.title;
+  document.getElementById('title').textContent = d.title || 'Project status';
+  document.getElementById('updated').textContent = d.updated ? 'Updated ' + d.updated : '';
+  document.getElementById('tasks').innerHTML = (d.tasks || []).map((t) => `<tr>
+    <td>${esc(t.title)}${t.tags && t.tags.length ? `<div class="tags">${t.tags.map(esc).join(' · ')}</div>` : ''}</td>
+    <td><span class="pill ${esc(String(t.status || '').replace(/\s+/g, '-'))}">${esc(t.status)}</span></td>
+    <td>${esc(t.owner)}</td><td>${esc(t.notes)}</td></tr>`).join('');
+  document.getElementById('questions').innerHTML = (d.questions || []).map((q) => `<li>${esc(q)}</li>`).join('') || '<li>None.</li>';
+}).catch((e) => { document.getElementById('updated').textContent = ''; document.getElementById('err').textContent = 'Could not load: ' + e.message; });
+</script></body></html>

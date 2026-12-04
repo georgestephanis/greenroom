@@ -1,0 +1,14 @@
+{
+  "title": "Website relaunch: status",
+  "updated": "Thursday afternoon",
+  "tasks": [
+    { "id": "T-101", "title": "Rebuild the pricing page", "status": "done", "owner": "Agent", "notes": "Merged; checked on phones and desktop.", "tags": ["page", "design"] },
+    { "id": "T-102", "title": "Move press releases to the new CMS", "status": "in progress", "owner": "Agent", "notes": "120 of 180 moved; images next.", "tags": ["content"], "percent": 66 },
+    { "id": "T-103", "title": "Contact form spam protection", "status": "blocked", "owner": "Ada", "notes": "Needs a person to turn it on in the form settings.", "tags": ["forms"], "waiting_on": "Ada" },
+    { "id": "T-104", "title": "Redirects from old URLs", "status": "to do", "owner": null, "notes": null, "tags": [] }
+  ],
+  "questions": [
+    "Should headlines share one maximum width across the site?",
+    "Which thank-you page should the new contact form use?"
+  ]
+}
