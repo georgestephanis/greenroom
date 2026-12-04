@@ -170,7 +170,7 @@ export default definePlugin({
   agent: {
     perm: 'db',
     needs: ({ before, after }) => {
-      const writable = (st) => new Set(st.enabled ? Object.keys(st.settings.tables ?? {}).filter((t) => RANK[st.settings.tables[t]] >= RANK['read+insert']) : []);
+      const writable = (st) => new Set(st.enabled ? Object.keys(st.settings.tables ?? {}).filter((t) => (RANK[st.settings.tables[t]] ?? 0) >= RANK['read+insert']) : []);
       const was = writable(before);
       return [...writable(after)].some((t) => !was.has(t)) ? ['share'] : [];
     },
