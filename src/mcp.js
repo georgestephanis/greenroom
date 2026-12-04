@@ -36,6 +36,11 @@ export const TOOLS = [
   },
   { name: 'revoke_share_link', description: 'Revoke a share link; anyone holding it loses access at once.', inputSchema: obj({ ...slugArg, id: { type: 'string', description: 'Link id from create_share_link' } }) },
   {
+    name: 'configure_plugin',
+    description: 'Switch a plugin on or off for a space and/or change its settings, for plugins that allow agents to (sqlite: needs db, and share to make a table writable from pages). An admin must have enabled the plugin for the instance. Map settings such as sqlite "tables" are merged per key; "off" removes a key. Returns the plugin\'s state for the space.',
+    inputSchema: obj({ ...slugArg, plugin: { type: 'string' }, enabled: { type: 'boolean' }, settings: { type: 'object' } }, ['slug', 'plugin']),
+  },
+  {
     name: 'export_space',
     description: 'Get a download link (valid 10 minutes) for the space as a portable zip. history=true includes every version, the activity log and a git fast-import stream. Share-link secrets are never included. Needs the export scope.',
     inputSchema: obj({ ...slugArg, history: { type: 'boolean' } }, ['slug']),
@@ -126,6 +131,32 @@ export function createMcp({ store, db, plugins }) {
     revoke_share_link: (cred, a, origin) => {
       const s = space(cred, a.slug, 'share');
       return { link: pubLink(origin, s, store.revokeLink(cred, s, a.id)) };
+    },
+    // Only plugins that declare `agent` can be configured here; the rest stay a person's call in the dashboard.
+    configure_plugin: (cred, a) => {
+      const name = String(a.plugin || '');
+      const ag = plugins.agent(name);
+      if (!ag) throw httpErr(403, plugins.installed(name) ? `Only a person can configure the ${name} plugin, from the space page` : 'No such plugin');
+      const s = space(cred, a.slug, ag.perm);
+      if (a.enabled !== undefined && typeof a.enabled !== 'boolean') throw httpErr(400, 'enabled must be true or false');
+      let settings;
+      if (a.settings !== undefined) {
+        if (!a.settings || typeof a.settings !== 'object' || Array.isArray(a.settings)) throw httpErr(400, 'settings must be an object');
+        // Map settings merge per key, so changing one table's access leaves the others alone.
+        const spec = plugins.spec(name), cur = plugins.settings(s, name);
+        settings = Object.fromEntries(Object.entries(a.settings).map(([k, v]) => {
+          if (spec[k]?.type !== 'map' || !v || typeof v !== 'object' || Array.isArray(v)) return [k, v];
+          const m = { ...cur[k], ...v };
+          for (const key of Object.keys(m)) if (m[key] === 'off') delete m[key];
+          return [k, m];
+        }));
+      }
+      const extra = (ag.needs?.({ enabled: a.enabled, settings: a.settings }) ?? []).filter((p) => !can(cred, p, s.slug));
+      if (extra.length) throw insufficient(cred, extra);
+      plugins.configure(s, name, { enabled: a.enabled, settings });
+      store.log(cred, 'plugin.configured', s.id, { plugin: name, enabled: a.enabled, ...(a.settings && { settings: a.settings }) }, { type: 'space', id: s.id });
+      const fresh = store.spaceById(s.id);
+      return { plugin: name, enabled: plugins.listed(fresh).includes(name), active: plugins.active(fresh).includes(name), settings: plugins.settings(fresh, name) };
     },
   };
 

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { httpErr } from './auth.js';
+import { httpErr, ALL_PERMS } from './auth.js';
 import { signDocToken } from './security.js';
 import sqlite from './plugins/sqlite.js';
 import watermark from './plugins/watermark.js';
@@ -52,6 +52,7 @@ export function createPlugins({ store, config, installed = [] }) {
   function load(def) {
     if (!def || !NAME.test(def.name ?? '') || typeof def.register !== 'function') throw new Error('plugin needs a lowercase name and register(ctx)');
     if (defs.has(def.name)) throw new Error(`duplicate plugin: ${def.name}`);
+    if (def.agent && (!ALL_PERMS.includes(def.agent.perm) || (def.agent.needs && typeof def.agent.needs !== 'function'))) throw new Error(`plugin ${def.name}: agent needs a known perm and an optional needs()`);
     const p = { def, routes: [], transforms: [], tools: new Map(), hooks: {}, exporters: [], importers: [], blobs: [] };
     const name = def.name;
     const ctx = {
@@ -111,6 +112,8 @@ export function createPlugins({ store, config, installed = [] }) {
     active,
     settings: settingsOf,
     spec: (n) => defs.get(n)?.def.spaceSettings ?? {},
+    /** `{ perm, needs? }` if agents may switch this plugin on and change its settings, else null. */
+    agent: (n) => defs.get(n)?.def.agent ?? null,
     info: (n) => defs.get(n) && { name: n, version: defs.get(n).def.version ?? '', description: defs.get(n).def.description ?? '' },
 
     setInstanceEnabled(name, on) {

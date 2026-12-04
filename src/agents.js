@@ -23,6 +23,10 @@ Who can see a space:
 - For people outside the team, create_share_link (needs the share permission) returns a URL that is shown only once; links can expire, need a password or be limited to a number of uses. Creating one switches a team-only space to "Anyone with the link".
 - Making a space Public needs a person in the dashboard; no tool does it.
 
+Plugins (where an admin has enabled them):
+- configure_plugin switches a plugin on for a space and changes its settings, for plugins that allow agents to. The sqlite plugin needs the db permission; making a table writable from pages (read+insert or read+write) also needs share, because anyone who can open the page can then change it.
+- Pages reach the sqlite database with <script src="_gr/db.js"></script>, then window.greenroom.db.select/insert/update/delete(table, …). Each table is off to pages until its access is set.
+
 If a tool says this connection needs a permission or space it doesn't have, ask the person to approve the wider access when your client prompts them to sign in again, or to change it on ${origin}/access.`;
 }
 
@@ -53,7 +57,8 @@ export function llmsTxt(origin, { dcr = false } = {}) {
 
 - \`space:{slug}\`: one space the agent may use; \`spaces:create\`: may create spaces (each one joins its access).
 - \`read\` (list and read files, history, diffs), \`publish\` (publish and roll back), \`share\` (create and revoke share links), \`export\` (download a space as a zip), \`db\` (the per-space SQLite plugin, where enabled).
-- People, not agents, invite members, mint tokens, change instance settings and make spaces Public.
+- People, not agents, invite members, mint tokens, change instance settings (including which plugins are installed and enabled) and make spaces Public.
+- Agents may switch a plugin on for a space and change its settings with \`configure_plugin\`, where the plugin allows it. For sqlite that needs \`db\`, plus \`share\` to make a table writable from pages.
 
 ## Making pages that work here
 
@@ -63,6 +68,6 @@ export function llmsTxt(origin, { dcr = false } = {}) {
 
 ## Tools
 
-list_spaces, get_space, create_space, publish, read_file, list_versions, diff_versions, rollback, create_share_link, revoke_share_link, export_space, plus tools from plugins an admin has turned on.
+list_spaces, get_space, create_space, publish, read_file, list_versions, diff_versions, rollback, create_share_link, revoke_share_link, export_space, configure_plugin, plus tools from plugins an admin has turned on.
 `;
 }
