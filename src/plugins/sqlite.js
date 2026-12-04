@@ -17,8 +17,14 @@ import { sha256hex, now } from '../util.js';
 const MAX_BYTES = 100 * 1024 * 1024; // database size cap, so a runaway insert can't fill a small box
 const MAX_SNAPSHOTS = 100; // the most `keep` allows
 const MAX_ROWS = 1000;
-const POLICY = ['off', 'read', 'read+insert', 'read+write'];
-const RANK = Object.fromEntries(POLICY.map((p, i) => [p, i]));
+// What pages may do with a table at each level. `insert` alone is write-only: a form can add rows but
+// never read them back, so one respondent can't see another's answers.
+const POLICY = ['off', 'insert', 'read', 'read+insert', 'read+write'];
+const ALLOW = {
+  off: [], insert: ['insert'], read: ['select'], 'read+insert': ['select', 'insert'], 'read+write': ['select', 'insert', 'update', 'delete'],
+};
+const allows = (level, op) => (ALLOW[level] ?? []).includes(op);
+const writes = (level) => ['insert', 'update', 'delete'].some((op) => allows(level, op));
 const OPS = { '=': '=', '!=': '!=', '<': '<', '<=': '<=', '>': '>', '>=': '>=', like: 'LIKE' };
 const MAGIC = 'SQLite format 3\0';
 
@@ -56,7 +62,11 @@ function withDb(dir, opts, fn) {
   try { return fn(db); } finally { db.close(); }
 }
 
-const tables = (db) => db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name").all().map((r) => r.name);
+// Views count as tables for access: a page can read a view (counts, the latest few rows, chosen columns)
+// of a table it may only insert into, so it never sees the rows themselves. Views are never written.
+const objects = (db) => db.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name").all();
+const tables = (db) => objects(db).map((r) => r.name);
+const isView = (db, t) => objects(db).some((r) => r.name === t && r.type === 'view');
 const columns = (db, t) => db.prepare(`PRAGMA table_info(${quote(t)})`).all().map((c) => ({ name: c.name, type: c.type, pk: !!c.pk, notnull: !!c.notnull }));
 const schemaHash = (db) => sha256hex(db.prepare('SELECT type, name, sql FROM sqlite_schema ORDER BY type, name').all().map((r) => `${r.type}|${r.name}|${r.sql}`).join('\n'));
 
@@ -99,12 +109,12 @@ function structured(dir, policy, b) {
   if (!b || typeof b !== 'object') throw httpErr(400, 'Bad request');
   return withDb(dir, { readOnly: b.op === 'select' || b.op === 'tables' }, (db) => {
     if (!db) { if (b.op === 'tables') return { tables: [] }; throw httpErr(404, 'This space has no database yet'); }
-    const visible = tables(db).filter((t) => (RANK[policy[t]] ?? 0) > 0);
-    if (b.op === 'tables') return { tables: visible.map((t) => ({ name: t, access: policy[t], columns: columns(db, t) })) };
-    const need = { select: 1, insert: 2, update: 3, delete: 3 }[b.op];
-    if (!need) throw httpErr(400, 'op must be select, insert, update, delete or tables');
+    const visible = tables(db).filter((t) => (ALLOW[policy[t]] ?? []).length > 0);
+    if (b.op === 'tables') return { tables: visible.map((t) => ({ name: t, ...(isView(db, t) && { view: true }), access: policy[t], columns: columns(db, t) })) };
+    if (!['select', 'insert', 'update', 'delete'].includes(b.op)) throw httpErr(400, 'op must be select, insert, update, delete or tables');
     if (!visible.includes(b.table)) throw httpErr(404, 'No such table');
-    if ((RANK[policy[b.table]] ?? 0) < need) throw httpErr(403, `This table is ${policy[b.table]}; ${b.op} is not allowed`);
+    if (b.op !== 'select' && isView(db, b.table)) throw httpErr(403, `${b.table} is a view; pages can only read it`);
+    if (!allows(policy[b.table], b.op)) throw httpErr(403, `This table is ${policy[b.table]}; ${b.op} is not allowed`);
     const cols = columns(db, b.table).map((c) => c.name), t = quote(b.table);
     return wrap(() => {
       if (b.op === 'select') {
@@ -170,13 +180,13 @@ export default definePlugin({
   agent: {
     perm: 'db',
     needs: ({ before, after }) => {
-      const writable = (st) => new Set(st.enabled ? Object.keys(st.settings.tables ?? {}).filter((t) => (RANK[st.settings.tables[t]] ?? 0) >= RANK['read+insert']) : []);
+      const writable = (st) => new Set(st.enabled ? Object.keys(st.settings.tables ?? {}).filter((t) => writes(st.settings.tables[t])) : []);
       const was = writable(before);
       return [...writable(after)].some((t) => !was.has(t)) ? ['share'] : [];
     },
   },
   spaceSettings: {
-    tables: { type: 'map', values: POLICY, default: {}, label: 'Browser access per table (off, read, read+insert, read+write)' },
+    tables: { type: 'map', values: POLICY, default: {}, label: 'Browser access per table (off, insert, read, read+insert, read+write)' },
     snapshots: { type: 'enum', values: ['off', 'schema', 'publish', 'manual'], default: 'schema', label: 'Snapshots: off, on schema change, on every publish, manual' },
     keep: { type: 'number', min: 1, max: 100, default: 10, label: 'Snapshots to keep' },
   },
@@ -195,7 +205,7 @@ export default definePlugin({
 
     const slugArg = { slug: { type: 'string', description: 'Space slug' } };
     ctx.mcp.tool('db_schema', { description: 'Tables and columns of the space’s SQLite database, with each table’s browser access policy.', inputSchema: { type: 'object', properties: {}, required: [] }, perm: 'db' },
-      ({ dir, settings }) => withDb(dir, { readOnly: true }, (db) => ({ tables: db ? tables(db).map((t) => ({ name: t, access: settings.tables[t] ?? 'off', columns: columns(db, t) })) : [] })));
+      ({ dir, settings }) => withDb(dir, { readOnly: true }, (db) => ({ tables: db ? objects(db).map(({ name: t, type }) => ({ name: t, ...(type === 'view' && { view: true }), access: settings.tables[t] ?? 'off', columns: columns(db, t) })) : [] })));
     ctx.mcp.tool('db_query', { description: `Run one read-only SQL statement (SELECT, WITH or EXPLAIN) with ? parameters. Up to ${MAX_ROWS} rows; BLOBs come back as { base64 }.`, inputSchema: { type: 'object', properties: { sql: { type: 'string' }, params: { type: 'array' } }, required: ['sql'] }, perm: 'db' },
       ({ args, dir }) => withDb(dir, { readOnly: true }, (db) => {
         if (!db) throw httpErr(404, 'This space has no database yet');

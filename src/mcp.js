@@ -37,7 +37,7 @@ export const TOOLS = [
   { name: 'revoke_share_link', description: 'Revoke a share link; anyone holding it loses access at once.', inputSchema: obj({ ...slugArg, id: { type: 'string', description: 'Link id from create_share_link' } }) },
   {
     name: 'configure_plugin',
-    description: 'Switch a plugin on or off for a space and/or change its settings, for plugins that allow agents to (sqlite: needs db, and share to make a table writable from pages). An admin must have enabled the plugin for the instance. Map settings such as sqlite "tables" are merged per key; "off" removes a key. Returns the plugin\'s state for the space.',
+    description: 'Switch a plugin on or off for a space and/or change its settings, for plugins that allow agents to (sqlite: needs db, and share to let pages add or change rows: insert, read+insert, read+write). An admin must have enabled the plugin for the instance. Map settings such as sqlite "tables" are merged per key; "off" removes a key. Returns the plugin\'s state for the space.',
     inputSchema: obj({ ...slugArg, plugin: { type: 'string' }, enabled: { type: 'boolean' }, settings: { type: 'object' } }, ['slug', 'plugin']),
   },
   {
