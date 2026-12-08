@@ -23,7 +23,7 @@ export function layout(title, cred, body, { nav = true, head = '' } = {}) {
 export function withError(page, error) {
   return error ? page.replace('<main>', () => `<main><p class="error" role="alert">${esc(error)}</p>`) : page;
 }
-const hidden = (cred) => (cred?.csrf ?`<input type="hidden" name="_csrf" value="${esc(cred.csrf)}">` : '');
+const hidden = (cred) => (cred?.csrf ? `<input type="hidden" name="_csrf" value="${esc(cred.csrf)}">` : '');
 
 export function authPage(title, cred, error, fields, action, button, extra = '') {
   return layout(title, cred, `<section class="card narrow"><a class="brand" href="/">greenroom</a><h1>${esc(title)}</h1>${error ? `<p class="error">${esc(error)}</p>` : ''}

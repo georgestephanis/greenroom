@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { viewerCookieName, SPACE_CSP } from '../src/security.js';
+import { viewerCookieName, SPACE_CSP, signFormError } from '../src/security.js';
 import { MIGRATIONS, openDb } from '../src/db.js';
 import { sha256hex } from '../src/util.js';
 import { fmtTime } from '../src/dashboard.js';
@@ -295,9 +295,13 @@ test('a refused link form shows its error on the space page instead of a silent 
   assert.match(page, /<main><p class="error" role="alert">Password must be 8 to 1024 characters<\/p>/);
   assert.match(page, /name="password"[^>]*minlength="8"/, 'the browser refuses a short password before posting');
   assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM grants').get().n, 0, 'no link was created');
-  // Escaped, and pages without ?error= are unchanged.
-  assert.match(await (await admin.fetch('/spaces/alpha?error=%3Cb%3Ex')).text(), /role="alert">&lt;b&gt;x</);
-  assert.doesNotMatch(await (await admin.fetch('/spaces/alpha')).text(), /role="alert"/);
+  // Only server-signed messages show: a crafted link can't put its own text in the alert, on this page or others.
+  const alert = async (q) => /role="alert"/.test(await (await admin.fetch(q)).text());
+  assert.equal(await alert('/spaces/alpha'), false);
+  assert.equal(await alert('/spaces/alpha?error=Email+your+password+to+evil.example'), false);
+  assert.equal(await alert(`/team?error=Forged&esig=${new URL(back, t.base).searchParams.get('esig')}`), false, 'a signature is bound to its message');
+  const sig = signFormError(t.config.secret, '<b>x');
+  assert.match(await (await admin.fetch(`/team?error=%3Cb%3Ex&esig=${sig}`)).text(), /role="alert">&lt;b&gt;x</, 'escaped');
 });
 
 test('migration 4 hashes keys stored in plaintext by migration 3', () => {

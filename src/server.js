@@ -11,7 +11,7 @@ import { People } from './people.js';
 import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, normaliseScope, scopeString } from './auth.js';
 import { OAuth } from './oauth.js';
 import { createMcp } from './mcp.js';
-import { applyDashboardHeaders, checkWrite, DASHBOARD_CSP } from './security.js';
+import { applyDashboardHeaders, checkWrite, DASHBOARD_CSP, signFormError, formError } from './security.js';
 import { createSpaceHandler } from './serve.js';
 import { importZip } from './zip.js';
 import { exportBundle, importBundle, verifyExport } from './bundle.js';
@@ -442,9 +442,9 @@ export function createApp(overrides = {}) {
 
   async function dashboard(req, res, url, cred) {
     const p = url.pathname;
-    // A refused form post redirects back here with ?error= (see the catch in the request handler); pages without
-    // their own error slot get it shown at the top, so a failed save never looks like a silent reload.
-    const page = (body) => html(res, 200, ui.withError(body, url.searchParams.get('error')));
+    // A refused form post redirects back here with a signed ?error= (see the catch in the request handler); pages
+    // without their own error slot show it at the top, so a failed save never looks like a silent reload.
+    const page = (body) => html(res, 200, ui.withError(body, formError(config.secret, url.searchParams)));
     if (p === '/assets/app.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(ui.APP_JS); }
     if (p === '/assets/app.css') { res.setHeader('Content-Type', 'text/css'); return res.end(ui.APP_CSS); }
     if (p === '/login') return cred ? redirect(res, '/', 302) : html(res, 200, ui.authPage('Sign in', null, url.searchParams.get('error'), ui.loginFields + (people.signupOpen() ? '<p><small>New here? <a href="/signup">Sign up with your work email</a></small></p>' : ''), '/api/login', 'Sign in', `${url.searchParams.get('confirmed') ? '<p class="ok">Email confirmed. Sign in to continue.</p>' : url.searchParams.get('reset') ? '<p class="ok">Password set. Sign in with it.</p>' : ''}<input type="hidden" name="_next" value="${esc2(safeNext(url.searchParams.get('next')))}">`));
@@ -651,6 +651,7 @@ export function createApp(overrides = {}) {
       const back = req.headers.referer ? new URL(req.headers.referer, 'http://x') : null;
       if (isForm && status < 500 && status !== 403 && back && back.pathname !== '/') {
         back.searchParams.set('error', e.message);
+        back.searchParams.set('esig', signFormError(config.secret, e.message));
         return redirect(res, back.pathname + back.search);
       }
       return json(res, status, { error: status === 500 ? 'Internal error' : e.message });
