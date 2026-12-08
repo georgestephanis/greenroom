@@ -19,9 +19,10 @@ export function layout(title, cred, body, { nav = true, head = '' } = {}) {
 <main>${body}</main></body></html>`;
 }
 /** Show a refused form's message (the ?error= a failed form post redirects back with) at the top of a page
- *  whose renderer has no error slot of its own. layout() emits <main> once, before any body content. */
+ *  whose renderer has no error slot of its own. layout() emits one <main> start tag, before any body content;
+ *  match it with any attributes or casing so a layout change can't silently drop the alert. */
 export function withError(page, error) {
-  return error ? page.replace('<main>', () => `<main><p class="error" role="alert">${esc(error)}</p>`) : page;
+  return error ? page.replace(/<main\b[^>]*>/i, (tag) => `${tag}<p class="error" role="alert">${esc(error)}</p>`) : page;
 }
 const hidden = (cred) => (cred?.csrf ? `<input type="hidden" name="_csrf" value="${esc(cred.csrf)}">` : '');
 

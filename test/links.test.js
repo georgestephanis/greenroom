@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { viewerCookieName, SPACE_CSP, signFormError } from '../src/security.js';
 import { MIGRATIONS, openDb } from '../src/db.js';
 import { sha256hex } from '../src/util.js';
-import { fmtTime } from '../src/dashboard.js';
+import { fmtTime, withError } from '../src/dashboard.js';
 
 const DOC = { 'sec-fetch-dest': 'document' };
 const files = { files: [{ path: 'index.html', content: '<h1>hi</h1>' }, { path: 'a.css', content: 'x{}' }] };
@@ -292,7 +292,8 @@ test('a refused link form shows its error on the space page instead of a silent 
   const back = r.headers.get('location');
   assert.match(back, /^\/spaces\/alpha\?error=/);
   const page = await (await admin.fetch(back)).text();
-  assert.match(page, /<main><p class="error" role="alert">Password must be 8 to 1024 characters<\/p>/);
+  assert.match(page, /<main\b[^>]*><p class="error" role="alert">Password must be 8 to 1024 characters<\/p>/);
+  assert.match(withError('<MAIN class="x">body</MAIN>', 'Oops'), /^<MAIN class="x"><p class="error" role="alert">Oops<\/p>body/, 'any <main> start tag');
   assert.match(page, /name="password"[^>]*minlength="8"/, 'the browser refuses a short password before posting');
   assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM grants').get().n, 0, 'no link was created');
   // Only server-signed messages show: a crafted link can't put its own text in the alert, on this page or others.
