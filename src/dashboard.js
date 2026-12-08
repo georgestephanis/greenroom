@@ -18,7 +18,12 @@ export function layout(title, cred, body, { nav = true, head = '' } = {}) {
 <form method="post" action="/api/logout" class="inline">${hidden(cred)}<input type="hidden" name="_next" value="/login"><button class="link">Sign out</button></form></nav></header>` : ''}
 <main>${body}</main></body></html>`;
 }
-const hidden = (cred) => (cred?.csrf ? `<input type="hidden" name="_csrf" value="${esc(cred.csrf)}">` : '');
+/** Show a refused form's message (the ?error= a failed form post redirects back with) at the top of a page
+ *  whose renderer has no error slot of its own. layout() emits <main> once, before any body content. */
+export function withError(page, error) {
+  return error ? page.replace('<main>', () => `<main><p class="error" role="alert">${esc(error)}</p>`) : page;
+}
+const hidden = (cred) => (cred?.csrf ?`<input type="hidden" name="_csrf" value="${esc(cred.csrf)}">` : '');
 
 export function authPage(title, cred, error, fields, action, button, extra = '') {
   return layout(title, cred, `<section class="card narrow"><a class="brand" href="/">greenroom</a><h1>${esc(title)}</h1>${error ? `<p class="error">${esc(error)}</p>` : ''}
@@ -124,7 +129,7 @@ ${links.length ? `<table><thead><tr><th>Link</th><th>Status</th><th>Uses</th><th
 <label>Label <input name="label" placeholder="Acme — CFO" maxlength="200"></label>
 <label>Expires <select name="expires_in" data-expiry><option value="">Never</option><option value="1d">In 1 day</option><option value="7d">In 1 week</option><option value="30d">In 30 days</option><option value="" data-custom hidden>Custom…</option></select></label>
 <label hidden>Expires at (your local time) <input type="datetime-local" data-expiry-local><input type="hidden" name="expires_at"></label>
-<label>Password <input type="password" name="password" autocomplete="new-password"></label>
+<label>Password (optional, 8+ characters) <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="1024"></label>
 <label>Max uses <input type="number" name="max_uses" min="1" step="1"></label>
 <button>Create link</button></form><small>A use is spent each time a new browser opens the link. Views count page loads.</small></section>`;
 }

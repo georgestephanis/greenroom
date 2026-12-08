@@ -442,6 +442,9 @@ export function createApp(overrides = {}) {
 
   async function dashboard(req, res, url, cred) {
     const p = url.pathname;
+    // A refused form post redirects back here with ?error= (see the catch in the request handler); pages without
+    // their own error slot get it shown at the top, so a failed save never looks like a silent reload.
+    const page = (body) => html(res, 200, ui.withError(body, url.searchParams.get('error')));
     if (p === '/assets/app.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(ui.APP_JS); }
     if (p === '/assets/app.css') { res.setHeader('Content-Type', 'text/css'); return res.end(ui.APP_CSS); }
     if (p === '/login') return cred ? redirect(res, '/', 302) : html(res, 200, ui.authPage('Sign in', null, url.searchParams.get('error'), ui.loginFields + (people.signupOpen() ? '<p><small>New here? <a href="/signup">Sign up with your work email</a></small></p>' : ''), '/api/login', 'Sign in', `${url.searchParams.get('confirmed') ? '<p class="ok">Email confirmed. Sign in to continue.</p>' : url.searchParams.get('reset') ? '<p class="ok">Password set. Sign in with it.</p>' : ''}<input type="hidden" name="_next" value="${esc2(safeNext(url.searchParams.get('next')))}">`));
@@ -480,18 +483,18 @@ export function createApp(overrides = {}) {
         create: was.create || r.requested.create,
         perms: [...new Set([...was.perms, ...r.requested.perms])],
       };
-      return html(res, 200, ui.consentPage(cred, r.client, q, pick, store.listSpaces()));
+      return page(ui.consentPage(cred, r.client, q, pick, store.listSpaces()));
     }
     if (p === '/access') {
       const rows = db.prepare(`SELECT k.*, u.display_name AS granter FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.revoked_at IS NULL ${cred.user.role === 'admin' ? '' : 'AND k.user_id = ?'} ORDER BY k.created_at DESC`)
         .all(...(cred.user.role === 'admin' ? [] : [cred.userId]));
-      return html(res, 200, ui.accessPage(cred, rows.map((r) => ({ ...r, scope: scopeString(JSON.parse(r.scope_json)) })), store.listSpaces(), null, oauth.issuer(req)));
+      return page(ui.accessPage(cred, rows.map((r) => ({ ...r, scope: scopeString(JSON.parse(r.scope_json)) })), store.listSpaces(), null, oauth.issuer(req)));
     }
-    if (p === '/') return html(res, 200, ui.spacesPage(cred, store.listSpaces()));
+    if (p === '/') return page(ui.spacesPage(cred, store.listSpaces()));
     if (p === '/account') { requireSession(cred); return html(res, 200, ui.accountPage(cred, url.searchParams.get('saved'), url.searchParams.get('error'))); }
-    if (p === '/team') return html(res, 200, ui.teamPage(cred, teamUsers(), openInvites()));
+    if (p === '/team') return page(ui.teamPage(cred, teamUsers(), openInvites()));
     if (p === '/instance/migrate') { requireAdmin(cred); return html(res, 200, ui.migratePage(cred, store.listSpaces(), jobView(migration), url.searchParams.get('error'))); }
-    if (p === '/instance') { requireAdmin(cred); return html(res, 200, ui.instancePage(cred, store.stats(), url.searchParams.get('gc') ? await store.gcPromise : null, oauth.dcrEnabled(), store.branding(), plugins.names().map((n) => ({ ...plugins.info(n), on: plugins.instanceEnabled(n), spaces: pluginUse.get(n).c })), { ...people.view(), mailed: url.searchParams.get('mailed') })); }
+    if (p === '/instance') { requireAdmin(cred); return page(ui.instancePage(cred, store.stats(), url.searchParams.get('gc') ? await store.gcPromise : null, oauth.dcrEnabled(), store.branding(), plugins.names().map((n) => ({ ...plugins.info(n), on: plugins.instanceEnabled(n), spaces: pluginUse.get(n).c })), { ...people.view(), mailed: url.searchParams.get('mailed') })); }
     m = /^\/spaces\/([^/]+)\/export$/.exec(p);
     if (m) {
       const space = store.space(m[1]);
@@ -524,12 +527,12 @@ export function createApp(overrides = {}) {
         const d = store.diff(space, url.searchParams.get('from'), url.searchParams.get('to'));
         const texts = [];
         for (const f of [...d.added, ...d.changed, ...d.removed].slice(0, 20)) texts.push({ path: f.path, ops: await store.textDiff(space, d.from, d.to, f.path) });
-        return html(res, 200, ui.diffPage(cred, space, d, texts));
+        return page(ui.diffPage(cred, space, d, texts));
       }
       const versions = store.versions(space.id);
       const live = versions.find((v) => v.id === space.live_version_id);
       const links = can(cred, 'share', space.slug) ? store.links(space).map((g) => pubLink(req, space, g)) : null;
-      return html(res, 200, ui.spacePage(cred, space, versions, live ? JSON.parse(live.warnings_json || '[]') : [], links, can(cred, 'publish', space.slug) ? pluginRows(space, cred) : []));
+      return page(ui.spacePage(cred, space, versions, live ? JSON.parse(live.warnings_json || '[]') : [], links, can(cred, 'publish', space.slug) ? pluginRows(space, cred) : []));
     }
     return html(res, 404, ui.notFoundPage(cred));
   }

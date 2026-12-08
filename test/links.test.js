@@ -283,6 +283,23 @@ test('share keys are stored as sha256; the URL is shown once, and the dashboard 
   assert.match(await form.text(), /shown once.*value="https?:\/\/[^"]+\/s\/alpha\/\?key=sfl_/s);
 });
 
+test('a refused link form shows its error on the space page instead of a silent reload', async (x) => {
+  const { t, admin } = await world(x);
+  const r = await admin.fetch('/api/spaces/alpha/links', { method: 'POST', redirect: 'manual',
+    body: new URLSearchParams({ _csrf: admin.csrf, label: 'Short', password: 'atlas' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded', referer: `${t.base}/spaces/alpha` } });
+  assert.equal(r.status, 303);
+  const back = r.headers.get('location');
+  assert.match(back, /^\/spaces\/alpha\?error=/);
+  const page = await (await admin.fetch(back)).text();
+  assert.match(page, /<main><p class="error" role="alert">Password must be 8 to 1024 characters<\/p>/);
+  assert.match(page, /name="password"[^>]*minlength="8"/, 'the browser refuses a short password before posting');
+  assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM grants').get().n, 0, 'no link was created');
+  // Escaped, and pages without ?error= are unchanged.
+  assert.match(await (await admin.fetch('/spaces/alpha?error=%3Cb%3Ex')).text(), /role="alert">&lt;b&gt;x</);
+  assert.doesNotMatch(await (await admin.fetch('/spaces/alpha')).text(), /role="alert"/);
+});
+
 test('migration 4 hashes keys stored in plaintext by migration 3', () => {
   const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'greenroom-mig-'));
   const file = nodePath.join(dir, 'db.sqlite');
