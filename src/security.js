@@ -3,6 +3,14 @@
 import { hmac, safeEqual } from './util.js';
 import { FORBIDDEN_HEADER_NAMES } from './routing.js';
 
+/** A refused dashboard form redirects back with ?error=<message>&esig=<sig>. Pages show only messages the
+ *  server signed, so a crafted link can't put its own text in a trusted alert on a dashboard page. */
+export const signFormError = (secret, message) => hmac(secret, `form-error:${message}`);
+export function formError(secret, params) {
+  const msg = params.get('error'), sig = params.get('esig');
+  return msg && sig && safeEqual(sig, signFormError(secret, msg)) ? msg : null;
+}
+
 // Rule 1: every response under /s/ is sandboxed => each document gets an opaque origin.
 // allow-same-origin, allow-popups-to-escape-sandbox and allow-top-navigation are never granted.
 export const SPACE_CSP = 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads';

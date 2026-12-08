@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { viewerCookieName, SPACE_CSP } from '../src/security.js';
+import { viewerCookieName, SPACE_CSP, signFormError } from '../src/security.js';
 import { MIGRATIONS, openDb } from '../src/db.js';
 import { sha256hex } from '../src/util.js';
-import { fmtTime } from '../src/dashboard.js';
+import { fmtTime, withError } from '../src/dashboard.js';
 
 const DOC = { 'sec-fetch-dest': 'document' };
 const files = { files: [{ path: 'index.html', content: '<h1>hi</h1>' }, { path: 'a.css', content: 'x{}' }] };
@@ -281,6 +281,28 @@ test('share keys are stored as sha256; the URL is shown once, and the dashboard 
   const form = await admin.fetch('/api/spaces/alpha/links', { method: 'POST', body: new URLSearchParams({ _csrf: admin.csrf, label: 'Form' }).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   assert.equal(form.status, 201);
   assert.match(await form.text(), /shown once.*value="https?:\/\/[^"]+\/s\/alpha\/\?key=sfl_/s);
+});
+
+test('a refused link form shows its error on the space page instead of a silent reload', async (x) => {
+  const { t, admin } = await world(x);
+  const r = await admin.fetch('/api/spaces/alpha/links', { method: 'POST', redirect: 'manual',
+    body: new URLSearchParams({ _csrf: admin.csrf, label: 'Short', password: 'atlas' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded', referer: `${t.base}/spaces/alpha` } });
+  assert.equal(r.status, 303);
+  const back = r.headers.get('location');
+  assert.match(back, /^\/spaces\/alpha\?error=/);
+  const page = await (await admin.fetch(back)).text();
+  assert.match(page, /<main\b[^>]*><p class="error" role="alert">Password must be 8 to 1024 characters<\/p>/);
+  assert.match(withError('<MAIN class="x">body</MAIN>', 'Oops'), /^<MAIN class="x"><p class="error" role="alert">Oops<\/p>body/, 'any <main> start tag');
+  assert.match(page, /name="password"[^>]*minlength="8"/, 'the browser refuses a short password before posting');
+  assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM grants').get().n, 0, 'no link was created');
+  // Only server-signed messages show: a crafted link can't put its own text in the alert, on this page or others.
+  const alert = async (q) => /role="alert"/.test(await (await admin.fetch(q)).text());
+  assert.equal(await alert('/spaces/alpha'), false);
+  assert.equal(await alert('/spaces/alpha?error=Email+your+password+to+evil.example'), false);
+  assert.equal(await alert(`/team?error=Forged&esig=${new URL(back, t.base).searchParams.get('esig')}`), false, 'a signature is bound to its message');
+  const sig = signFormError(t.config.secret, '<b>x');
+  assert.match(await (await admin.fetch(`/team?error=%3Cb%3Ex&esig=${sig}`)).text(), /role="alert">&lt;b&gt;x</, 'escaped');
 });
 
 test('migration 4 hashes keys stored in plaintext by migration 3', () => {
