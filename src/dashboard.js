@@ -102,7 +102,7 @@ ${field('current', 'Current password', 'password', 'autocomplete="current-passwo
 
 export function teamPage(cred, users, invites, created) {
   const post = (path, label, extra = '') => `<form method="post" action="${path}" class="inline">${hidden(cred)}<button class="link"${extra}>${label}</button></form>`;
-  const role = (u) => `<form method="post" action="/api/users/${esc(u.id)}/role" class="inline">${hidden(cred)}<select name="role" onchange="this.form.requestSubmit()" aria-label="Role for ${esc(u.display_name)}">${['member', 'admin'].map((r) => `<option${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}</select><noscript><button class="link">Save</button></noscript></form>`;
+  const role = (u) => `<form method="post" action="/api/users/${esc(u.id)}/role" class="inline">${hidden(cred)}<select name="role" data-autosubmit aria-label="Role for ${esc(u.display_name)}">${['member', 'admin'].map((r) => `<option${u.role === r ? ' selected' : ''}>${r}</option>`).join('')}</select><noscript><button class="link">Save</button></noscript></form>`;
   return layout('Team', cred, `<h1>Team</h1>
 ${created ? `<section class="card ok"><p>Invite link (shown once, valid 7 days):</p><input readonly class="wide" value="${esc(created)}"></section>` : ''}
 <table><thead><tr><th>Person</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>${users.map((u) => `<tr><td>${esc(u.display_name)}<br><small>${esc(u.username)}</small></td><td>${u.disabled_at ? esc(u.role) : role(u)}${u.disabled_at ? ' <strong>(deactivated)</strong>' : u.lapsed ? ' <strong>(lapsed)</strong>' : ''}</td><td>${fmtTime(u.last_login_at)}</td>
@@ -288,6 +288,8 @@ export const APP_JS = `
     el.title = el.textContent;
     el.textContent = d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   }
+  // The dashboard CSP (script-src 'self') blocks inline on* handlers, so behaviour is wired up here.
+  for (const el of document.querySelectorAll('[data-autosubmit]')) el.addEventListener('change', () => el.form.requestSubmit());
   for (const f of document.querySelectorAll('form[data-confirm]')) f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm)) e.preventDefault(); });
   for (const input of document.querySelectorAll('input[readonly].wide')) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Copy';
