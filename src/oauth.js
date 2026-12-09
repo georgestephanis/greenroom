@@ -3,7 +3,7 @@
 // (dynamic registration is off unless an admin turns it on). The approved grant IS an api_keys row
 // (kind 'oauth'), so it sits in the same list and revokes the same way as a pasted token.
 import crypto from 'node:crypto';
-import { httpErr, parseScopeString, scopeString, normaliseScope, requireSession } from './auth.js';
+import { httpErr, parseScopeString, scopeString, scopeFromForm, requireSession } from './auth.js';
 import { fetchJson } from './ssrf.js';
 import { newId, now, randomToken, sha256hex, safeEqual } from './util.js';
 
@@ -108,13 +108,8 @@ export class OAuth {
     const r = await this.checkRequest(p);
     if (r.error) return this.redirectWith(r.redirect_uri, { error: r.error, error_description: r.desc, state: r.state }, req);
     if (p.decision !== 'approve') return this.redirectWith(r.redirect_uri, { error: 'access_denied', state: r.state }, req);
-    const list = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
     const known = new Set(this.db.prepare('SELECT slug FROM spaces WHERE archived_at IS NULL').all().map((s) => s.slug));
-    const scope = normaliseScope({
-      spaces: list(p.spaces).filter((s) => known.has(s)),
-      create: p.create === '1',
-      perms: list(p.perms),
-    });
+    const scope = scopeFromForm(p, known);
     if (!scope) return this.redirectWith(r.redirect_uri, { error: 'invalid_scope', state: r.state }, req);
     const code = randomToken(32);
     this.db.prepare('INSERT INTO oauth_codes (code_hash,client_id,client_name,redirect_uri,code_challenge,user_id,scope_json,expires_at) VALUES (?,?,?,?,?,?,?,?)')

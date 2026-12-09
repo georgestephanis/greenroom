@@ -166,7 +166,8 @@ test('unknown scope strings fail closed everywhere', async () => {
   const { t, ada } = await world();
   try {
     assert.throws(() => parseScopeString('read admin'), /Unknown scope: admin/);
-    assert.throws(() => parseScopeString('space:*'), /Unknown scope/);
+    assert.deepEqual(parseScopeString('space:alpha space:* read'), { spaces: '*', create: false, perms: ['read'], readOnly: false }, 'space:* is a request for every space');
+    assert.throws(() => parseScopeString('space:'), /Unknown scope/);
     assert.deepEqual(parseScopeString('space:alpha spaces:create publish'), { spaces: ['alpha'], create: true, perms: ['publish'], readOnly: false });
     const { refresh_token } = await connect(t, ada);
     const r = await ada.fetch(authzQuery({ code_challenge: pkce().challenge, scope: 'read superuser' }));
@@ -457,5 +458,34 @@ test('share links over MCP need the share scope; an agent can reach link mode bu
     const pub = (await call(t, access_token, 'create_share_link', { slug: 'alpha' })).body.result;
     assert.ok(pub.isError);
     assert.match(pub.content[0].text, /Public/);
+  } finally { t.close(); }
+});
+
+test('All spaces / Full access: covers spaces made later, survives re-consent and an echoed refresh scope', async () => {
+  const { t, ada } = await world();
+  try {
+    const a = await connect(t, ada, { spaces: ['*'], perms: ['read', 'publish'] });
+    assert.equal(a.scope, 'space:* read publish');
+    assert.equal((await ada.post('/api/spaces', { name: 'gamma' })).status, 201); // made in the dashboard, after the grant
+    assert.equal((await call(t, a.access_token, 'publish', { slug: 'gamma', files: [{ path: 'index.html', content: 'hi' }] })).status, 200);
+
+    // Stepping up from an all-spaces grant keeps "All spaces" ticked instead of falling back to a list.
+    const page = await (await ada.fetch(authzQuery({ code_challenge: pkce().challenge, scope: 'space:* read publish share' }))).text();
+    assert.match(page, /value="\*" data-all-spaces checked/);
+    assert.doesNotMatch(page, /value="alpha" checked/);
+
+    // A client echoing back the scope it was given may refresh with it.
+    const r = await form(client(t.base), '/oauth/token', { grant_type: 'refresh_token', refresh_token: a.refresh_token, client_id: CLIENT, scope: a.scope });
+    assert.equal(r.status, 200, await r.clone().text());
+
+    // Full access on consent: everything a session can do except the escalation set.
+    const { verifier, challenge } = pkce();
+    const q = { response_type: 'code', client_id: CLIENT, redirect_uri: REDIRECT, state: 'st', code_challenge_method: 'S256', code_challenge: challenge, scope: 'read' };
+    await ada.fetch(authzQuery(q));
+    const ok = await form(ada, '/oauth/authorize', [['_csrf', ada.csrf], ...Object.entries(q), ['full', '1'], ['decision', 'approve']]);
+    const code = new URL(ok.headers.get('location')).searchParams.get('code');
+    const tok = await (await form(client(t.base), '/oauth/token', { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: CLIENT, code_verifier: verifier }, { 'sec-fetch-site': 'cross-site' })).json();
+    assert.equal(tok.scope, 'space:* spaces:create publish db share export read');
+    assert.equal((await call(t, tok.access_token, 'create_space', { name: 'delta' })).status, 200);
   } finally { t.close(); }
 });

@@ -8,7 +8,7 @@ import { openDb } from './db.js';
 import { CAS } from './cas.js';
 import { Store } from './store.js';
 import { People } from './people.js';
-import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, normaliseScope, scopeString } from './auth.js';
+import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, scopeFromForm, scopeString } from './auth.js';
 import { OAuth } from './oauth.js';
 import { createMcp } from './mcp.js';
 import { applyDashboardHeaders, checkWrite, DASHBOARD_CSP, signFormError, formError } from './security.js';
@@ -259,13 +259,26 @@ export function createApp(overrides = {}) {
     // Pasted agent tokens: minted and revoked only by a person (escalation set), same rows as OAuth grants.
     if (a === 'tokens' && !b && m === 'POST') {
       requireSession(cred);
-      const list = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
-      const scope = normaliseScope({ spaces: list(body.spaces).filter((s) => store.space(s)), create: body.create === '1' || body.create === true, perms: list(body.perms) });
+      const scope = scopeFromForm(body, new Set(store.listSpaces().map((x) => x.slug)));
       if (!scope) throw httpErr(400, 'Unknown permission');
       const token = 'gra_' + randomToken(32), name = String(body.name || '').trim().slice(0, 80) || 'Agent token';
       db.prepare("INSERT INTO api_keys (id,name,key_hash,token_prefix,user_id,created_at,kind,scope_json) VALUES (?,?,?,?,?,?,'agent_token',?)")
         .run(newId('key'), name, sha256hex(token), token.slice(0, 12), cred.userId, now(), JSON.stringify(scope));
       return { status: 201, body: { token, name, scope: scopeString(scope) }, minted: token };
+    }
+    // Change what an existing token or OAuth grant may do. Scope is read from this row on every request,
+    // so it applies at once to the pasted token or to every access/refresh token issued under the grant.
+    // Only the person it acts for may change it: an admin can revoke someone's key, not widen it.
+    if (a === 'tokens' && b && !c && m === 'POST') {
+      requireSession(cred);
+      const row = db.prepare('SELECT * FROM api_keys WHERE id = ? AND revoked_at IS NULL').get(b);
+      if (!row || row.user_id !== cred.userId) throw httpErr(404, 'No such token');
+      const scope = scopeFromForm(body, new Set(store.listSpaces().map((x) => x.slug)));
+      if (!scope) throw httpErr(400, 'Unknown permission');
+      const name = row.kind === 'agent_token' && body.name !== undefined ? String(body.name).trim().slice(0, 80) || row.name : row.name;
+      db.prepare('UPDATE api_keys SET scope_json = ?, name = ? WHERE id = ?').run(JSON.stringify(scope), name, row.id);
+      store.log(cred, 'token.updated', null, { key: row.id, scope: scopeString(scope) });
+      return { status: 200, body: { name, scope: scopeString(scope) }, next: '/access' };
     }
     if (a === 'tokens' && c === 'revoke' && m === 'POST') {
       requireSession(cred);
@@ -479,7 +492,7 @@ export function createApp(overrides = {}) {
       // Approval replaces the grant's scope, so start from what this member already granted this client.
       const was = prev ? JSON.parse(prev.scope_json) : { spaces: [], create: false, perms: [] };
       const pick = {
-        spaces: [...new Set([...(was.spaces === '*' ? [] : was.spaces), ...r.requested.spaces])],
+        spaces: was.spaces === '*' || r.requested.spaces === '*' ? '*' : [...new Set([...was.spaces, ...r.requested.spaces])],
         create: was.create || r.requested.create,
         perms: [...new Set([...was.perms, ...r.requested.perms])],
       };
@@ -488,7 +501,14 @@ export function createApp(overrides = {}) {
     if (p === '/access') {
       const rows = db.prepare(`SELECT k.*, u.display_name AS granter FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.revoked_at IS NULL ${cred.user.role === 'admin' ? '' : 'AND k.user_id = ?'} ORDER BY k.created_at DESC`)
         .all(...(cred.user.role === 'admin' ? [] : [cred.userId]));
-      return page(ui.accessPage(cred, rows.map((r) => ({ ...r, scope: scopeString(JSON.parse(r.scope_json)) })), store.listSpaces(), null, oauth.issuer(req)));
+      return page(ui.accessPage(cred, rows.map((r) => ({ ...r, scope: JSON.parse(r.scope_json) })), store.listSpaces(), null, oauth.issuer(req)));
+    }
+    m = /^\/access\/([^/]+)$/.exec(p);
+    if (m) {
+      requireSession(cred);
+      const row = db.prepare('SELECT * FROM api_keys WHERE id = ? AND revoked_at IS NULL AND user_id = ?').get(m[1], cred.userId);
+      if (!row) return html(res, 404, ui.notFoundPage(cred));
+      return page(ui.editAccessPage(cred, { ...row, scope: JSON.parse(row.scope_json) }, store.listSpaces()));
     }
     if (p === '/') return page(ui.spacesPage(cred, store.listSpaces()));
     if (p === '/account') { requireSession(cred); return html(res, 200, ui.accountPage(cred, url.searchParams.get('saved'), url.searchParams.get('error'))); }

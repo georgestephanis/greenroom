@@ -58,7 +58,8 @@ export function normaliseScope(s) {
 export function parseScopeString(str) {
   const sc = { spaces: [], create: false, perms: [], readOnly: false };
   for (const t of String(str || '').split(' ').filter(Boolean)) {
-    if (t.startsWith('space:') && /^[a-z0-9-]+$/.test(t.slice(6))) sc.spaces.push(t.slice(6));
+    if (t === 'space:*') sc.spaces = '*'; // a request only: the person still decides on the consent page
+    else if (t.startsWith('space:') && /^[a-z0-9-]+$/.test(t.slice(6))) { if (sc.spaces !== '*') sc.spaces.push(t.slice(6)); }
     else if (t === 'spaces:create') sc.create = true;
     else if (ALL_PERMS.includes(t)) sc.perms.push(t);
     else throw httpErr(400, `Unknown scope: ${t}`);
@@ -68,6 +69,25 @@ export function parseScopeString(str) {
 export function scopeString(sc) {
   const sp = sc.spaces === '*' ? ['space:*'] : sc.spaces.map((s) => `space:${s}`);
   return [...sp, ...(sc.create ? ['spaces:create'] : []), ...sc.perms].join(' ');
+}
+
+/** Everything a signed-in person can do: every space (now and later), create, every permission. */
+export const isFullScope = (sc) => sc.spaces === '*' && sc.create && !sc.readOnly && ALL_PERMS.every((p) => sc.perms.includes(p));
+
+/**
+ * The scope a person picked in the dashboard (token form, edit form, OAuth consent). full=1 is Full
+ * access; spaces=* is every space including ones created later; other slugs must be live spaces.
+ * Returns null for an unknown permission, like normaliseScope.
+ */
+export function scopeFromForm(body, liveSlugs) {
+  if (body.full === '1' || body.full === true) return fullScope();
+  const list = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]).map(String);
+  const spaces = list(body.spaces);
+  return normaliseScope({
+    spaces: spaces.includes('*') ? '*' : [...new Set(spaces.filter((s) => liveSlugs.has(s)))],
+    create: body.create === '1' || body.create === true,
+    perms: [...new Set(list(body.perms))],
+  });
 }
 
 /** Can this credential do `perm` on `slug`? (slug null => instance-level, e.g. listing.) */
