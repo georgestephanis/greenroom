@@ -51,7 +51,7 @@ export const TOOLS = [
 // with exactly this scope widens the grant instead of replacing it with the one missing piece.
 function insufficient(cred, need) {
   const sc = cred.scope;
-  const have = [...(sc.spaces === '*' ? [] : sc.spaces.map((s) => `space:${s}`)), ...(sc.create ? ['spaces:create'] : []), ...sc.perms];
+  const have = [...(sc.spaces === '*' ? ['space:*'] : sc.spaces.map((s) => `space:${s}`)), ...(sc.create ? ['spaces:create'] : []), ...sc.perms];
   return Object.assign(httpErr(403, `This credential needs scope: ${need.join(' ')}`), { insufficientScope: [...new Set([...have, ...need])].join(' ') });
 }
 

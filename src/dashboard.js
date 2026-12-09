@@ -1,5 +1,6 @@
 // Server-rendered dashboard: HTML plus a few lines of vanilla JS. No build step.
 import { esc } from './util.js';
+import { isFullScope, scopeString } from './auth.js';
 
 // Rule 8: the preview iframe is sandboxed by attribute as well as by the response header, and never
 // gets allow-same-origin, so the dashboard never renders space content same-origin.
@@ -221,12 +222,19 @@ function flagTable(p, k, sp) {
 export const messagePage = (cred, title, msg) => layout(title, cred, `<section class="card narrow"><a class="brand" href="/">greenroom</a><h1>${esc(title)}</h1><p>${esc(msg)}</p></section>`, { nav: false });
 
 const PERM_LABELS = { read: 'Read files and history', publish: 'Publish and roll back', db: 'Use space databases', share: 'Manage share links', export: 'Export spaces' };
-// Space picker, create toggle and permission picker: shared by OAuth consent and the token minting form.
+// Access picker shared by OAuth consent, the token form and the edit form. "Full access" means everything
+// the person can do; "All spaces" covers spaces created later too. app.js hides what a broader box makes moot.
 function scopeFields(spaces, pick = { spaces: [], create: false, perms: ['read'] }) {
-  return `<fieldset><legend>Spaces</legend>${spaces.map((s) => `<label class="check"><input type="checkbox" name="spaces" value="${esc(s.slug)}"${pick.spaces.includes(s.slug) ? ' checked' : ''}> ${esc(s.name)} <small>/s/${esc(s.slug)}/</small></label>`).join('') || '<small>No spaces yet.</small>'}
+  const full = isFullScope(pick), all = pick.spaces === '*';
+  const has = (slug) => !all && pick.spaces.includes(slug);
+  return `<label class="check"><input type="checkbox" name="full" value="1" data-full${full ? ' checked' : ''}> <span><strong>Full access</strong>: everything you can do in every space, including spaces created later. It still can't manage people, tokens or settings, or make a space public.</span></label>
+<div data-scoped${full ? ' hidden' : ''}><fieldset><legend>Spaces</legend>
+<label class="check"><input type="checkbox" name="spaces" value="*" data-all-spaces${all ? ' checked' : ''}> <span><strong>All spaces</strong>, including ones created later</span></label>
+<div data-some-spaces${all ? ' hidden' : ''}>${spaces.map((s) => `<label class="check"><input type="checkbox" name="spaces" value="${esc(s.slug)}"${has(s.slug) ? ' checked' : ''}> ${esc(s.name)} <small>/s/${esc(s.slug)}/</small></label>`).join('') || '<small>No spaces yet.</small>'}</div>
 <label class="check"><input type="checkbox" name="create" value="1"${pick.create ? ' checked' : ''}> Can create new spaces (they join this access)</label></fieldset>
-<fieldset><legend>Permissions</legend>${Object.entries(PERM_LABELS).map(([k, l]) => `<label class="check"><input type="checkbox" name="perms" value="${k}"${pick.perms.includes(k) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</fieldset>`;
+<fieldset><legend>Permissions</legend>${Object.entries(PERM_LABELS).map(([k, l]) => `<label class="check"><input type="checkbox" name="perms" value="${k}"${pick.perms.includes(k) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</fieldset></div>`;
 }
+const scopeLabel = (sc) => (isFullScope(sc) ? '<strong>Full access</strong>' : `<code>${esc(scopeString(sc))}</code>`);
 
 export function consentPage(cred, client, q, requested, spaces) {
   const keep = ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'response_type', 'scope']
@@ -247,13 +255,20 @@ export function accessPage(cred, rows, spaces, minted, origin = '') {
     groups.set(key, [...(groups.get(key) || []), r]);
   }
   const admin = cred.user.role === 'admin';
-  const list = [...groups].map(([g, rs]) => `<h2>${esc(g)}</h2><table><thead><tr><th>Name</th><th>Scope</th>${admin ? '<th>Granted by</th>' : ''}<th>Last used</th><th></th></tr></thead><tbody>${rs.map((r) => `<tr><td>${esc(r.name)}<br><small>${fmtTime(r.created_at)}</small></td><td><code>${esc(r.scope)}</code></td>${admin ? `<td>${esc(r.granter)}</td>` : ''}<td>${fmtTime(r.last_used_at) || '<small>never</small>'}</td>
-<td><form method="post" action="/api/tokens/${esc(r.id)}/revoke" class="inline">${hidden(cred)}<input type="hidden" name="_next" value="/access"><button class="link" data-danger>Revoke</button></form></td></tr>`).join('')}</tbody></table>`).join('');
+  const list = [...groups].map(([g, rs]) => `<h2>${esc(g)}</h2><table><thead><tr><th>Name</th><th>Scope</th>${admin ? '<th>Granted by</th>' : ''}<th>Last used</th><th></th></tr></thead><tbody>${rs.map((r) => `<tr><td>${esc(r.name)}<br><small>${fmtTime(r.created_at)}</small></td><td>${scopeLabel(r.scope)}</td>${admin ? `<td>${esc(r.granter)}</td>` : ''}<td>${fmtTime(r.last_used_at) || '<small>never</small>'}</td>
+<td>${r.user_id === cred.userId ? `<a href="/access/${esc(r.id)}">Edit</a> ` : ''}<form method="post" action="/api/tokens/${esc(r.id)}/revoke" class="inline">${hidden(cred)}<input type="hidden" name="_next" value="/access"><button class="link" data-danger>Revoke</button></form></td></tr>`).join('')}</tbody></table>`).join('');
   return layout('Access', cred, `<h1>Access</h1><p>Apps and agents that act for ${admin ? 'members of this team' : 'you'}. Revoking ends them immediately.</p>
 ${list || '<p>Nothing connected yet.</p>'}
 ${origin ? `<section class="card"><h2>Connect an agent</h2><p>MCP URL: <code>${esc(origin)}/mcp</code></p><p><small>Add it to your agent as an MCP server; it signs in through this site and asks you to approve its access. Setup steps an agent can follow: <a href="/llms.txt">${esc(origin)}/llms.txt</a></small></p></section>` : ''}
 <section class="card"><h2>New agent token</h2><p><small>For agents that take a pasted <code>Authorization: Bearer</code> token instead of signing in.</small></p>
 <form method="post" action="/api/tokens">${hidden(cred)}<input type="hidden" name="_next" value="/access"><label>Label (shown in history)<input name="name" required></label>${scopeFields(spaces)}<button>Create token</button></form></section>`);
+}
+
+export function editAccessPage(cred, row, spaces) {
+  const what = row.kind === 'oauth' ? `${row.client_name} (${row.client_id})` : row.name;
+  return layout('Edit access', cred, `<h1>Edit access</h1><p><a href="/access">Back to Access</a></p>
+<section class="card"><h2>${esc(what)}</h2><p><small>Changes apply immediately: the agent's next request uses the new access, no new token or sign-in needed.</small></p>
+<form method="post" action="/api/tokens/${esc(row.id)}">${hidden(cred)}<input type="hidden" name="_next" value="/access">${row.kind === 'agent_token' ? `<label>Label (shown in history)<input name="name" value="${esc(row.name)}" required></label>` : ''}${scopeFields(spaces, row.scope)}<button>Save access</button></form></section>`);
 }
 
 export const shownOnce = (cred, { title, value, back, note }) => layout(title, cred, `<h1>${esc(title)}</h1><section class="card ok"><p>Copy it now; it is shown once.${note ? ` ${esc(note)}` : ''}</p><input readonly class="wide" value="${esc(value)}"></section><p><a href="${esc(back)}">Back</a></p>`);
@@ -293,6 +308,13 @@ export const APP_JS = `
     if (isNaN(d)) continue;
     el.title = el.textContent;
     el.textContent = d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  // Access picker: a broader box hides the choices it makes moot (the server ignores them anyway).
+  for (const [box, sel] of [['[data-full]', '[data-scoped]'], ['[data-all-spaces]', '[data-some-spaces]']]) {
+    for (const el of document.querySelectorAll(box)) {
+      const target = el.form.querySelector(sel), sync = () => { target.hidden = el.checked; };
+      el.addEventListener('change', sync); sync();
+    }
   }
   // The dashboard CSP (script-src 'self') blocks inline on* handlers, so behaviour is wired up here.
   for (const el of document.querySelectorAll('[data-autosubmit]')) el.addEventListener('change', () => el.form.requestSubmit());
@@ -351,7 +373,7 @@ button:hover{filter:brightness(1.08)}button:active{filter:brightness(.95)}
 button.link{background:none;border:0;color:var(--accent);padding:0;margin:0;font-weight:500;text-decoration:underline;text-underline-offset:2px}
 td button.link,.history button.link{font-size:.88rem}
 button.link[data-danger]{color:var(--bad)}button[data-danger]:not(.link){background:var(--bad);border-color:var(--bad);color:#fff}
-.inline{display:inline}.inline+.inline{margin-left:.5rem}
+.inline{display:inline}.inline+.inline,a+.inline{margin-left:.5rem}
 .preview{display:block;width:100%;height:28rem;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:var(--shadow)}
 .badge{display:inline-block;font-size:.72rem;font-weight:600;line-height:1.5;border-radius:99px;padding:.05rem .55rem;background:var(--bg);border:1px solid var(--line);color:var(--mut);vertical-align:1px;white-space:nowrap}
 .badge.live,.badge.public{background:var(--soft);border-color:transparent;color:var(--good)}.badge.link{background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:transparent;color:var(--warn)}
