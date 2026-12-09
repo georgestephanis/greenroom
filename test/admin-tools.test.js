@@ -56,6 +56,10 @@ test('roles change, but never away from the last active admin; invites can be re
   assert.equal((await admin.post(`/api/users/${id}/role`, { role: 'admin' })).status, 200);
   assert.equal((await admin.post(`/api/users/${ada}/role`, { role: 'member' })).status, 200); // Bob is an admin now
   assert.equal(app.db.prepare('SELECT role FROM users WHERE id = ?').get(ada).role, 'member');
+  // The dashboard CSP blocks inline handlers, so the role select must rely on app.js, not onchange=.
+  const team = await (await admin.fetch('/team')).text();
+  assert.match(team, /<select name="role" data-autosubmit/);
+  assert.doesNotMatch(team, /\son[a-z]+=/i);
 
   const app2 = await boot();
   t.after(app2.close);
