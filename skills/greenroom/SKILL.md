@@ -19,6 +19,11 @@ are connected.
 - Pages run in a sandbox with an opaque origin: no localStorage, sessionStorage, IndexedDB or cookies.
   Keep state in the space's database instead (below).
 - Use relative paths (`app.css`, `_gr/db.js`), never root paths: the site lives under `/s/{slug}/`.
+- If the files are already on disk (a build output, a generated data file, images), publish them with
+  `create_upload_link` instead of pasting them into `publish`: it returns a single-use URL (10 minutes)
+  and you send a zip yourself, `cd site && zip -qr - . | curl --fail-with-body -T - "$url"`. The bytes
+  never pass through your context, so nothing is retyped or truncated. Give `base: "live"` to change
+  only the files in the zip; `delete` and `message` work as in `publish`.
 - A space is visible to the whole team. Share links (`create_share_link`, needs `share`) reach people
   outside it, and a share-link viewer can do whatever the page can do, database included.
 

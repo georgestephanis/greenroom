@@ -230,9 +230,9 @@ export class Store {
 
   /**
    * Publish: `files` [{path, content | base64 | sha256}], `remove` [paths]. Blobs already in CAS can be
-   * referenced by hash. Returns the new version.
+   * referenced by hash; `stored` is a Map of entries already in CAS (from importZip). Returns the new version.
    */
-  async publish(cred, space, { files = [], remove = [], base, message, source = 'api' }) {
+  async publish(cred, space, { files = [], remove = [], base, message, source = 'api', stored }) {
     const entries = new Map();
     const baseV = this.resolveBase(space, base);
     if (baseV) for (const f of this.manifest(baseV.id)) entries.set(f.path, f);
@@ -251,6 +251,7 @@ export class Store {
       if (stored.size > this.config.maxFileBytes) throw httpErr(413, `File too large: ${p}`);
       entries.set(p, { path: p, sha256: stored.sha256, size: stored.size, content_type: contentType(p) });
     }
+    for (const f of stored?.values() ?? []) entries.set(f.path, f); // already in CAS (an uploaded zip)
     return this.createVersion(cred, space, entries, { message, source, parent: baseV ?? undefined });
   }
 

@@ -2,7 +2,7 @@
 // Every tool checks the credential's scope; a missing scope is HTTP 403 insufficient_scope naming
 // what to ask for, so the client can step up through /oauth/authorize.
 import { httpErr, can } from './auth.js';
-import { SLUG_RE } from './util.js';
+import { SLUG_RE, now, randomToken, sha256hex } from './util.js';
 import { signExport } from './bundle.js';
 import { mcpInstructions } from './agents.js';
 
@@ -45,7 +45,14 @@ export const TOOLS = [
     description: 'Get a download link (valid 10 minutes) for the space as a portable zip. history=true includes every version, the activity log and a git fast-import stream. Share-link secrets are never included. Needs the export scope.',
     inputSchema: obj({ ...slugArg, history: { type: 'boolean' } }, ['slug']),
   },
+  {
+    name: 'create_upload_link',
+    description: 'Publish from files on disk without passing their bytes through the model. Returns a URL (valid 10 minutes, dead once it publishes); send a zip of the site to it with HTTP PUT, e.g. `cd site && zip -qr - . | curl --fail-with-body -T - "$url"`. The reply is the new version, as from publish. base and delete work as in publish and are fixed now. Without base the version holds exactly the zip\'s files, and a zip whose files share one top folder has it dropped; with base, paths are kept as zipped. Needs the publish scope.',
+    inputSchema: obj({ ...slugArg, message: { type: 'string' }, base: { type: ['string', 'integer'] }, delete: { type: 'array', items: { type: 'string' } } }, ['slug']),
+  },
 ];
+
+const UPLOAD_TTL_SEC = 600;
 
 // The challenge asks for what the grant already has plus what is missing, so a client that steps up
 // with exactly this scope widens the grant instead of replacing it with the one missing piece.
@@ -127,6 +134,25 @@ export function createMcp({ store, db, plugins }) {
       const { path, expires_at } = signExport(store.config.secret, s.id, cred.id, a.history === true);
       store.log(cred, 'space.export_link', s.id, { history: a.history === true }, { type: 'space', id: s.id });
       return { url: `${origin}${path}`, expires_at };
+    },
+    // Mirror of export_space for writes: the agent's own HTTP client sends the zip (see server.js /upload/).
+    create_upload_link: (cred, a, origin) => {
+      const s = space(cred, a.slug, 'publish');
+      let base = a.base ?? null;
+      if (base !== null && base !== 'live') {
+        if (!/^[1-9]\d*$/.test(String(base))) throw httpErr(400, 'base must be "live" or a version number');
+        base = String(Number(base));
+        store.resolveBase(s, base); // 404 now rather than after the upload
+      }
+      const del = a.delete ?? [];
+      if (!Array.isArray(del) || del.length > 5000 || del.some((d) => typeof d !== 'string')) throw httpErr(400, 'delete must be a list of paths');
+      if (del.length && base === null) throw httpErr(400, 'delete needs a base: without one the version holds exactly the uploaded files');
+      const token = 'gru_' + randomToken(24), t = now(), exp = new Date(Date.now() + UPLOAD_TTL_SEC * 1000).toISOString();
+      db.prepare('DELETE FROM upload_links WHERE expires_at < ?').run(t);
+      db.prepare('INSERT INTO upload_links (token_hash, space_id, credential_id, base, delete_json, message, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(sha256hex(token), s.id, cred.id, base, JSON.stringify(del), a.message == null ? null : String(a.message).slice(0, 500), t, exp);
+      store.log(cred, 'space.upload_link', s.id, { base }, { type: 'space', id: s.id });
+      return { url: `${origin}/upload/${token}`, method: 'PUT', body: 'a zip of the site', expires_at: exp, single_use: true };
     },
     revoke_share_link: (cred, a, origin) => {
       const s = space(cred, a.slug, 'share');

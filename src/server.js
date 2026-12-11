@@ -415,6 +415,30 @@ export function createApp(overrides = {}) {
     }
   }
 
+  // A link is claimed before the body is read, so two requests can't both publish with it. A refusal of
+  // the zip itself (bad archive, too large) releases it again, so the agent can fix the zip and retry.
+  async function uploadByLink(req, res, token) {
+    const gone = () => json(res, 404, { error: 'This upload link is invalid, used or expired; ask for a new one' });
+    const hash = sha256hex(token);
+    const link = db.prepare('SELECT * FROM upload_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?').get(hash, now());
+    const space = link && store.spaceById(link.space_id);
+    const holder = space && !space.archived_at ? auth.keyCred(link.credential_id) : null;
+    if (!holder || !can(holder, 'publish', space.slug)) return gone();
+    if (!db.prepare('UPDATE upload_links SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').run(now(), hash).changes) return gone();
+    let tmp;
+    try {
+      tmp = await spool(req);
+      const stored = await importZip(tmp, cas, config, { strip: link.base === null });
+      const v = await store.publish(holder, space, { stored, remove: JSON.parse(link.delete_json), base: link.base ?? undefined, message: link.message || 'Uploaded zip', source: 'mcp' });
+      return json(res, 201, { version: { number: v.number, message: v.message, author: v.author_name, source: v.source, files: v.total_files, bytes: v.total_bytes, created_at: v.created_at }, warnings: v.warnings, url: `${origin(req)}/s/${space.slug}/` });
+    } catch (e) {
+      if (e.status && e.status < 500) db.prepare('UPDATE upload_links SET used_at = NULL WHERE token_hash = ?').run(hash);
+      throw e;
+    } finally {
+      if (tmp) fs.rm(tmp, { force: true }, () => {});
+    }
+  }
+
   // Import a greenroom bundle as a new space. A person's act (like deleting or going public), never an agent's.
   let importing = 0; // one at a time: an import holds a spooled zip and a long transaction
   async function importSpace(req, res, url, cred) {
@@ -629,6 +653,12 @@ export function createApp(overrides = {}) {
         const holder = space && !space.archived_at ? auth.keyCred(credId) : null;
         if (!holder || !can(holder, 'export', space.slug)) return json(res, 404, { error: 'This download link is invalid or has expired' });
         return await sendExport(res, holder, space, ex[2] === 'history');
+      }
+      // Single-use upload link from the MCP create_upload_link tool: the token is the credential.
+      const up = /^\/upload\/(gru_[\w-]{16,64})$/.exec(url.pathname);
+      if (up) {
+        if (!['PUT', 'POST'].includes(req.method)) { res.setHeader('Allow', 'PUT, POST'); return json(res, 405, { error: 'Send the zip with PUT' }); }
+        return await uploadByLink(req, res, up[1]);
       }
       const cred = auth.resolve(req);
       const write = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);

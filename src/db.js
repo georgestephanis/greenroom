@@ -220,6 +220,19 @@ export const MIGRATIONS = [
   );
   CREATE INDEX idx_email_tokens_user ON email_tokens(user_id);
   `,
+  // Single-use upload links (MCP create_upload_link), stored as sha256. What the publish does (base,
+  // delete, message) is fixed when the link is made; the request only carries the zip.
+  `CREATE TABLE upload_links (
+    token_hash TEXT PRIMARY KEY,
+    space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL,
+    base TEXT,                                      -- NULL (whole site), 'live' or a version number
+    delete_json TEXT NOT NULL DEFAULT '[]',
+    message TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  );`,
 ];
 
 export function openDb(file) {

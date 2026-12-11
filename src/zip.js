@@ -73,13 +73,14 @@ export async function withZip(file, { maxEntries = MAX_ENTRIES, maxCd = MAX_CD }
 }
 
 /** Returns Map(path -> {path, sha256, size, content_type}). */
-export function importZip(file, cas, { maxFileBytes, maxSpaceBytes }) {
+export function importZip(file, cas, { maxFileBytes, maxSpaceBytes }, { strip: stripTop = true } = {}) {
   return withZip(file, {}, async ({ raw: all, open }) => {
     // Finder litter is dropped for site uploads only; a bundle is read strictly (see bundle.js).
     const raw = all.filter((r) => !(r.name.endsWith('/') || r.name.startsWith('__MACOSX/') || r.name.endsWith('/.DS_Store') || r.name === '.DS_Store'));
     // Folders zipped from Finder/`zip -r dir` carry one shared top-level directory; drop it.
     const tops = new Set(raw.map((r) => r.name.split('/')[0]));
-    const strip = tops.size === 1 && ![...tops][0].match(/^\.{0,2}$/) && raw.every((r) => r.name.includes('/')) ? [...tops][0] + '/' : '';
+    // A patch on a version keeps paths as they are: a zip of just img/a.png must not become a.png.
+    const strip = stripTop && tops.size === 1 && ![...tops][0].match(/^\.{0,2}$/) && raw.every((r) => r.name.includes('/')) ? [...tops][0] + '/' : '';
 
     const entries = new Map();
     let total = 0;
