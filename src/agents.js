@@ -10,6 +10,7 @@ Publishing:
 - Call list_spaces first. If no fitting space exists, create_space (needs the spaces:create permission); the new space joins this connection's access.
 - publish without "base" makes a version holding exactly the files you send. With base: "live" it starts from the live version, then applies "files" and "delete", so you can change one file without resending the rest.
 - Send text as "content" (utf-8) and binary files (images, fonts) as "base64". Put index.html at the root.
+- If the site is already on disk, or is large or has images, don't paste it into publish: call create_upload_link (same base, delete and message), then send a zip yourself, e.g. cd site && zip -qr - . | curl --fail-with-body -T - "$url". The reply is the new version. The link lasts 10 minutes and is dead once it publishes.
 - Every publish is a new version with a message; rollback makes an earlier version live again. Nothing is lost.
 - After publishing, give the person the URL: ${origin}/s/{slug}/
 
@@ -64,10 +65,10 @@ export function llmsTxt(origin, { dcr = false } = {}) {
 
 - Each space is served at ${origin}/s/{slug}/ in a sandbox with an opaque origin, so pages can't use localStorage, sessionStorage, IndexedDB or cookies.
 - Use relative paths (\`app.css\`), not root paths (\`/app.css\`). \`_redirects\` and \`_headers\` files are supported; \`_headers\` can't set CSP, cookies, CORS or Cross-Origin-* headers.
-- Publish text files as \`content\` and binary files as \`base64\`. Large sites are easier to upload as a zip from the dashboard.
+- Publish text files as \`content\` and binary files as \`base64\`. For files already on disk, \`create_upload_link\` returns a single-use URL (10 minutes) to PUT a zip to, so the bytes never pass through the model.
 
 ## Tools
 
-list_spaces, get_space, create_space, publish, read_file, list_versions, diff_versions, rollback, create_share_link, revoke_share_link, export_space, configure_plugin, plus tools from plugins an admin has turned on.
+list_spaces, get_space, create_space, publish, read_file, list_versions, diff_versions, rollback, create_share_link, revoke_share_link, export_space, create_upload_link, configure_plugin, plus tools from plugins an admin has turned on.
 `;
 }
