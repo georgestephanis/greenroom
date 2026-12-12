@@ -18,6 +18,9 @@ are connected.
   space to your access.
 - Pages run in a sandbox with an opaque origin: no localStorage, sessionStorage, IndexedDB or cookies.
   Keep state in the space's database instead (below).
+- Open links to other sites (Gmail, ClickUp, Google Docs...) in a new tab with `target="_blank" rel="noopener"`
+  (or `window.open(url, '_blank', 'noopener')`). If the page is framed, a plain link loads inside the frame,
+  and most apps refuse to be framed.
 - Use relative paths (`app.css`, `_gr/db.js`), never root paths: the site lives under `/s/{slug}/`.
 - If the files are already on disk (a build output, a generated data file, images), publish them with
   `create_upload_link` instead of pasting them into `publish`: it returns a single-use URL (10 minutes)

@@ -60,14 +60,14 @@ It idles at well under 100 MB of RAM; `npm test` boots it with a 256 MB heap cap
 
 Spaces share one origin with the dashboard, so isolation is enforced by headers, not by hostnames:
 
-1. Every response under `/s/` carries `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads`, so each page runs in an opaque origin (no `allow-same-origin`, no top navigation). Also `nosniff` and `Referrer-Policy: no-referrer`.
+1. Every response under `/s/` carries `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads`, so each page runs in an opaque origin (no `allow-same-origin`, no top navigation). Tabs a page opens (`target="_blank"`, `window.open`) leave the sandbox, so links out to other apps load normally; a tab opened onto `/s/` is sandboxed again by this header. Also `nosniff` and `Referrer-Policy: no-referrer`.
 2. `_headers` can't set CSP, `Set-Cookie`, `Service-Worker-Allowed`, `Cross-Origin-*` or `Access-Control-*`; they're dropped with a warning when the version is finalised.
 3. The dashboard session cookie is `__Host-gr_session; HttpOnly; Secure; SameSite=Strict`.
 4. State-changing requests need a CSRF token and `Sec-Fetch-Site: same-origin`; `Origin: null` is refused. Bearer-token requests are exempt.
 5. Cookies set by plugins are rewritten to `Path=/s/{slug}/` with a per-space name prefix.
 6. Viewing a non-public space uses a viewer cookie bound by HMAC to that space's id. A cookie for one space is useless on another, and removing a member revokes access immediately.
 7. Per-document write tokens for the future data API are injected into documents only.
-8. The dashboard's preview iframe has a `sandbox` attribute without `allow-same-origin`.
+8. The dashboard's preview iframe has a `sandbox` attribute without `allow-same-origin` (it does allow popups to escape, as in rule 1). It is `inert` and can't be clicked or scrolled; an overlay link opens the space in a new tab.
 
 Rule 5 applies to plugin routes: core rewrites every cookie a plugin sets, and sets none itself.
 

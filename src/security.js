@@ -12,8 +12,13 @@ export function formError(secret, params) {
 }
 
 // Rule 1: every response under /s/ is sandboxed => each document gets an opaque origin.
-// allow-same-origin, allow-popups-to-escape-sandbox and allow-top-navigation are never granted.
-export const SPACE_CSP = 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads';
+// allow-same-origin and allow-top-navigation are never granted.
+// allow-popups-to-escape-sandbox is: a new tab opened from a space (target="_blank", window.open) gets the
+// destination's own origin, so links out to Gmail, ClickUp etc. work instead of loading cookieless and
+// breaking. It confers nothing on the space itself, and a tab opened onto /s/ is re-sandboxed by this
+// header. The opener stays opaque, so it can't script what it opened, and SameSite=Strict keeps the
+// dashboard session off navigations it starts.
+export const SPACE_CSP = 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
 
 export function applySpaceHeaders(res, { noindex = true } = {}) {
   res.setHeader('Content-Security-Policy', SPACE_CSP);

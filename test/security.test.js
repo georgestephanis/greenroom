@@ -29,7 +29,9 @@ test('rule 1: sandbox CSP on every status and content type', async (x) => {
   const post = await c.fetch('/s/demo/', { method: 'POST' });
   assert.equal(post.status, 405);
   assert.equal(post.headers.get('content-security-policy'), SPACE_CSP);
-  assert.doesNotMatch(SPACE_CSP, /allow-same-origin|popups-to-escape|top-navigation/);
+  assert.doesNotMatch(SPACE_CSP, /allow-same-origin|top-navigation/);
+  assert.match(PREVIEW_SANDBOX, /allow-popups-to-escape-sandbox/);
+  assert.match(SPACE_CSP, /allow-popups-to-escape-sandbox/, 'links opened in a new tab load normally');
 });
 
 test('rule 2: _headers cannot set reserved headers; dropped with a warning', async (x) => {
@@ -134,7 +136,9 @@ test('rule 8: preview iframe is sandboxed without allow-same-origin', async (x) 
   const m = /<iframe[^>]*sandbox="([^"]*)"/.exec(page);
   assert.ok(m, 'iframe has sandbox attr');
   assert.equal(m[1], PREVIEW_SANDBOX);
-  assert.doesNotMatch(m[1], /allow-same-origin/);
+  assert.doesNotMatch(m[1], /allow-same-origin|top-navigation/);
+  assert.match(page, /<iframe[^>]* inert[ >]/, 'preview is non-interactive');
+  assert.match(page, /<a class="preview-open" href="\/s\/demo\/" target="_blank" rel="noopener">/, 'preview opens the space in a new tab');
 });
 
 test('rule 1: CSP on 304, 416, 400, team 302/401, HEAD and 500', async (x) => {
