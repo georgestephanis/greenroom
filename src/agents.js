@@ -16,6 +16,7 @@ Publishing:
 
 How pages run (plan for this before writing them):
 - Pages are sandboxed in an opaque origin: localStorage, sessionStorage, IndexedDB and cookies are unavailable.
+- Open links to other sites (Gmail, ClickUp, Google Docs...) in a new tab with target="_blank" rel="noopener". If the page is framed, a plain link loads inside the frame, and most apps refuse to be framed.
 - Use relative paths (app.css, img/x.png), not root paths (/app.css): the site lives under /s/{slug}/.
 - A _redirects file and a _headers file are supported, but _headers can't set CSP, cookies, CORS or Cross-Origin-* headers.
 
@@ -64,6 +65,7 @@ export function llmsTxt(origin, { dcr = false } = {}) {
 ## Making pages that work here
 
 - Each space is served at ${origin}/s/{slug}/ in a sandbox with an opaque origin, so pages can't use localStorage, sessionStorage, IndexedDB or cookies.
+- Open links to other sites (Gmail, ClickUp, Google Docs...) in a new tab with \`target="_blank" rel="noopener"\`. If the page is framed, a plain link loads inside the frame, and most apps refuse to be framed.
 - Use relative paths (\`app.css\`), not root paths (\`/app.css\`). \`_redirects\` and \`_headers\` files are supported; \`_headers\` can't set CSP, cookies, CORS or Cross-Origin-* headers.
 - Publish text files as \`content\` and binary files as \`base64\`. For files already on disk, \`create_upload_link\` returns a single-use URL (10 minutes) to PUT a zip to, so the bytes never pass through the model.
 

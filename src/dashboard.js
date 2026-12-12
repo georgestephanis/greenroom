@@ -3,8 +3,9 @@ import { esc } from './util.js';
 import { isFullScope, scopeString } from './auth.js';
 
 // Rule 8: the preview iframe is sandboxed by attribute as well as by the response header, and never
-// gets allow-same-origin, so the dashboard never renders space content same-origin.
-export const PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-popups allow-modals allow-downloads';
+// gets allow-same-origin, so the dashboard never renders space content same-origin. Popups escape the
+// sandbox for the same reason as in SPACE_CSP: links that open a new tab should work there.
+export const PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
 
 const fmtBytes = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n > 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`);
 // Stored times are UTC ISO; the UTC text is the no-JS fallback and app.js shows the viewer's local time.
@@ -58,7 +59,8 @@ ${prev ? `<a href="/spaces/${esc(space.slug)}/diff?from=${prev.number}&to=${v.nu
 ${v.id !== space.live_version_id ? `<form method="post" action="/api/spaces/${esc(space.slug)}/rollback" class="inline">${hidden(cred)}<input type="hidden" name="version" value="${v.number}"><input type="hidden" name="_next" value="/spaces/${esc(space.slug)}"><button class="link">Restore</button></form>` : ''}</li>`;
   }).join('');
   return layout(space.name, cred, `<h1>${esc(space.name)}</h1><p><a href="/s/${esc(space.slug)}/" target="_blank" rel="noopener">/s/${esc(space.slug)}/</a></p>
-${live ? `<iframe class="preview" sandbox="${PREVIEW_SANDBOX}" src="/s/${esc(space.slug)}/" title="Preview of ${esc(space.name)}"></iframe>` : '<p>Nothing published yet. Upload a zip below.</p>'}
+${live ? `<div class="preview-wrap"><iframe class="preview" sandbox="${PREVIEW_SANDBOX}" src="/s/${esc(space.slug)}/" title="Preview of ${esc(space.name)}" inert tabindex="-1"></iframe>
+<a class="preview-open" href="/s/${esc(space.slug)}/" target="_blank" rel="noopener"><span>Open ${esc(space.name)} in a new tab <span aria-hidden="true">↗</span></span></a></div>` : '<p>Nothing published yet. Upload a zip below.</p>'}
 ${warnings.length ? `<section class="card warn"><h2>Warnings on the live version</h2><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
 <div class="grid"><section class="card"><h2>Upload</h2><form data-upload="/api/spaces/${esc(space.slug)}/upload"><input type="file" name="zip" accept=".zip,application/zip" required>
 <label>Message <input name="message" placeholder="What changed?"></label><button>Publish zip</button><span class="status"></span></form></section>
@@ -375,6 +377,10 @@ td button.link,.history button.link{font-size:.88rem}
 button.link[data-danger]{color:var(--bad)}button[data-danger]:not(.link){background:var(--bad);border-color:var(--bad);color:#fff}
 .inline{display:inline}.inline+.inline,a+.inline{margin-left:.5rem}
 .preview{display:block;width:100%;height:28rem;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:var(--shadow)}
+.preview-wrap{position:relative}.preview-wrap .preview{pointer-events:none}
+.preview-open{position:absolute;inset:0;border-radius:10px;display:flex;align-items:flex-end;justify-content:flex-end;padding:.75rem;text-decoration:none}
+.preview-open>span{font-size:.85rem;font-weight:600;padding:.35rem .7rem;border-radius:7px;background:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow);opacity:0;transition:opacity .15s}
+.preview-open:hover span,.preview-open:focus-visible span{opacity:1}
 .badge{display:inline-block;font-size:.72rem;font-weight:600;line-height:1.5;border-radius:99px;padding:.05rem .55rem;background:var(--bg);border:1px solid var(--line);color:var(--mut);vertical-align:1px;white-space:nowrap}
 .badge.live,.badge.public{background:var(--soft);border-color:transparent;color:var(--good)}.badge.link{background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:transparent;color:var(--warn)}
 p.error,p.ok,p.warn{padding:.65rem .9rem;border-radius:8px;border:1px solid}
