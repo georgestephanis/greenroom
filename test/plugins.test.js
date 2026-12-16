@@ -87,7 +87,7 @@ test('loader: a plugin sees a narrow ctx, never core tables or credentials', asy
 test('loader: cookies a plugin route sets are renamed and scoped to the space (rule 5)', async (x) => {
   const jar = definePlugin({
     name: 'jar', register(ctx) {
-      ctx.serve({ path: '/_gr/jar', auth: 'none', handler: () => ({ json: {}, cookies: ['pref=dark; Path=/; Domain=evil.test; SameSite=Lax; Max-Age=60', 'gr_session=stolen', '__Host-x=1'], headers: { 'set-cookie': 'raw=1' } }) });
+      ctx.serve({ path: '/_gr/jar', auth: 'none', handler: () => ({ json: {}, cookies: ['pref=dark; Path=/; Domain=evil.test; SameSite=Lax; Max-Age=60', 'gr_session=stolen', '__Host-x=1'], headers: { 'set-cookie': 'raw=1', 'x-gr-doc-token': 'junk' } }) });
     },
   });
   const { t, admin } = await world(x, { enable: [], on: [], overrides: { plugins: [jar] } });
@@ -96,6 +96,7 @@ test('loader: cookies a plugin route sets are renamed and scoped to the space (r
   await admin.post('/api/spaces/demo', { privacy: 'public' }, 'PATCH');
   const r = await fetch(t.base + '/s/demo/_gr/jar');
   assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-gr-doc-token'), null, 'only core sets the doc token');
   const sp = t.store.space('demo');
   assert.deepEqual(r.headers.getSetCookie(), [`grp_${sp.id.slice(4, 12)}_pref=dark; Path=/s/demo/; Secure; SameSite=None; Max-Age=60`]);
 });

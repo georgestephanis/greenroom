@@ -141,7 +141,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     const cookies = rewriteSetCookie(r.cookies, space);
     if (cookies.length) res.setHeader('Set-Cookie', cookies);
     applySpaceHeaders(res, { noindex: !!space.noindex });
-    // Only a call that worked renews; set after the plugin's headers, so a plugin can't override it.
+    // Only core sets the doc token, and only on a call that worked: drop any a plugin set, then renew.
+    res.removeHeader('X-Gr-Doc-Token');
     if (fresh && (r.status ?? 200) < 400) res.setHeader('X-Gr-Doc-Token', fresh);
     const out = r.json !== undefined ? JSON.stringify(r.json) : (r.body ?? '');
     res.setHeader('Content-Type', r.type ?? (r.json !== undefined ? 'application/json' : 'text/plain; charset=utf-8'));
