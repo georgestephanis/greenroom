@@ -4,7 +4,7 @@ import { matchRule, substituteDestination, computeHeadersForPath } from './routi
 import { parseCookies, SESSION_COOKIE, verifyPassword } from './auth.js';
 import {
   applySpaceHeaders, filterTenantHeaders, viewerCookieName, signViewer, verifyViewer, viewerSetCookie,
-  renewDocToken, verifyDocToken, rewriteSetCookie, isDocumentRequest,
+  renewDocToken, verifyDocToken, docTokenProblem, DOC_TOKEN_ERRORS, rewriteSetCookie, isDocumentRequest,
 } from './security.js';
 import { esc } from './util.js';
 
@@ -117,7 +117,11 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
       // The token says who the document was served to; that viewer must still be allowed in right now
       // (a revoked link, a privacy change or a signed-out member ends access before the token expires).
       const v = verifyDocToken(config.secret, space, req.headers['x-gr-doc-token']);
-      if (!v || !(space.privacy === 'public' || liveViewer(space, v))) return send(res, 401, 'Document token required', { 'Cache-Control': 'no-store' });
+      if (!v || !(space.privacy === 'public' || liveViewer(space, v))) {
+        const sent = req.headers['x-gr-doc-token'];
+        const code = v ? 'access_ended' : docTokenProblem(config.secret, space, sent) === 'expired' ? 'token_expired' : 'token_invalid';
+        return send(res, 401, JSON.stringify({ error: DOC_TOKEN_ERRORS[code], code }), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      }
       fresh = renewDocToken(config.secret, space, v); // sliding, up to a cap from when the page was served
     } else if (space.privacy !== 'public') {
       const cookies = parseCookies(req.headers.cookie), s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);

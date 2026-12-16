@@ -426,7 +426,7 @@ const CLIENT = `(() => {
     const fresh = r.headers.get('x-gr-doc-token');
     if (fresh && meta) meta.content = fresh;
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || 'Request failed (' + r.status + ')');
+    if (!r.ok) throw Object.assign(new Error(j.error || 'Request failed (' + r.status + ')'), { status: r.status, code: j.code });
     return j;
   };
   window.greenroom = Object.assign(window.greenroom || {}, { db: {
