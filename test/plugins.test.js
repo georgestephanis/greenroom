@@ -171,6 +171,12 @@ test('sqlite: MCP creates the database; the browser API obeys the per-table poli
 
   assert.equal((await api(t, null, { op: 'tables' })).status, 401, 'no token');
   assert.equal((await api(t, 'bogus', { op: 'tables' })).status, 401);
+  const first = await api(t, dt, { op: 'tables' });
+  const fresh = first.headers.get('x-gr-doc-token');
+  assert.ok(fresh && fresh !== dt, 'each call hands back a fresh doc token');
+  assert.match(first.headers.get('access-control-expose-headers') || '', /x-gr-doc-token/i, 'readable from the sandboxed page');
+  assert.equal((await api(t, fresh, { op: 'tables' })).status, 200, 'the fresh token works');
+  assert.equal((await api(t, null, { op: 'tables' })).headers.get('x-gr-doc-token'), null, 'no token without a valid one');
   const tables = await (await api(t, dt, { op: 'tables' })).json();
   assert.deepEqual(tables.tables.map((x) => x.name), ['notes'], 'secrets is off, so invisible');
   assert.equal((await api(t, dt, { op: 'insert', table: 'notes', values: { body: 'hello' } })).status, 200);
@@ -327,8 +333,10 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   await c.fetch(u.pathname + u.search, { headers: DOC });
   const lt = await docToken(c);
   assert.equal(await tables(lt), 200);
+  const ltFresh = (await api(t, lt, { op: 'tables' })).headers.get('x-gr-doc-token');
   await admin.post(`/api/spaces/demo/links/${l.id}/revoke`, {});
   assert.equal(await tables(lt), 401, 'revoked link');
+  assert.equal(await tables(ltFresh), 401, 'a refreshed token is bound to the same link');
 
   // ...and when the space goes team-only
   const l2 = await link(admin, 'Beta');
@@ -346,8 +354,10 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   // a team member's token dies with their session
   const tt = await docToken(admin);
   assert.equal(await tables(tt), 200);
+  const ttFresh = (await api(t, tt, { op: 'tables' })).headers.get('x-gr-doc-token');
   await admin.post('/api/logout', {});
   assert.equal(await tables(tt), 401, 'signed out');
+  assert.equal(await tables(ttFresh), 401, 'a refreshed token dies with the session too');
 });
 
 test('sqlite: raw SQL over MCP needs the db scope, stays in this space file, and is guarded', async (x) => {

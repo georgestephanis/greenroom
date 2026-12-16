@@ -92,10 +92,13 @@ export function viewerSetCookie(space, signed) {
   return `${viewerCookieName(space)}=${signed.value}; Path=/s/${space.slug}/; HttpOnly; Secure; SameSite=None; Max-Age=${maxAge}`;
 }
 
-// Rule 7: per-document token for data-API writes. Short-lived, bound to one space and to the viewer the
-// document was served to (kind + link id or session id), so core can re-check that viewer on every call.
+// Rule 7: per-document token for data-API writes. Bound to one space and to the viewer the document was
+// served to (kind + link id or session id), so core re-checks that viewer on every call: losing access ends
+// the token at once, whatever its expiry. The expiry only bounds a leaked token, so it is long enough for a
+// page left open while someone reads and types; each call hands back a fresh one (x-gr-doc-token).
 // Only readable by the document it was injected into (a <meta> tag). Used by the sqlite plugin (M5).
-export function signDocToken(secret, space, viewer = { kind: 'public' }, ttlMs = 10 * 60e3) {
+export const DOC_TOKEN_TTL_MS = 12 * 60 * 60e3;
+export function signDocToken(secret, space, viewer = { kind: 'public' }, ttlMs = DOC_TOKEN_TTL_MS) {
   const body = `${space.id}.${viewer.kind}.${viewer.subject || '-'}.${Date.now() + ttlMs}`;
   return `${body}.${hmac(secret, `doc:${body}`)}`;
 }

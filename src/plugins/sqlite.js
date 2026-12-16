@@ -286,7 +286,7 @@ export default definePlugin({
     },
   },
   register(ctx) {
-    // Rule 7: documents of spaces with this plugin carry a short-lived token in a <meta>; /_gr/db needs it.
+    // Rule 7: documents of spaces with this plugin carry a token in a <meta>; /_gr/db needs it.
     ctx.transform(({ html, docToken }) => injectDocToken(html, docToken()));
 
     ctx.serve({
@@ -421,8 +421,10 @@ async function readBuf(stream, cap) {
 const CLIENT = `(() => {
   const url = document.currentScript.src.replace(/db\\.js(\\?.*)?$/, 'db');
   const call = async (body) => {
-    const token = document.querySelector('meta[name="greenroom-doc-token"]')?.content;
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-gr-doc-token': token || '' }, body: JSON.stringify(body) });
+    const meta = document.querySelector('meta[name="greenroom-doc-token"]');
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-gr-doc-token': meta?.content || '' }, body: JSON.stringify(body) });
+    const fresh = r.headers.get('x-gr-doc-token');
+    if (fresh && meta) meta.content = fresh;
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Request failed (' + r.status + ')');
     return j;

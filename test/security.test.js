@@ -125,6 +125,9 @@ test('rule 7: doc token is space-bound and injected into documents only', () => 
   assert.ok(verifyDocToken('s', A, tok));
   assert.ok(!verifyDocToken('s', B, tok));
   assert.ok(!verifyDocToken('s', A, signDocToken('s', A, undefined, -1)));
+  // long enough for a page left open while someone reads and types
+  const exp = Number(tok.split('.').at(-2));
+  assert.ok(exp - Date.now() > 11 * 60 * 60e3, 'doc tokens last hours, not minutes');
   assert.deepEqual(verifyDocToken('s', A, signDocToken('s', A, { kind: 'link', subject: 'grt_x' })), { kind: 'link', subject: 'grt_x' });
   assert.match(injectDocToken('<html><head><title>x</title></head>', tok), /<head><meta name="greenroom-doc-token" content="/);
 });
