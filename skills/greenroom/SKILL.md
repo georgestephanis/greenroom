@@ -84,8 +84,8 @@ Rules that shape how you write SQL:
 - `update` and `delete` need at least one filter.
 - A table set to `off` is invisible to pages, as if it didn't exist.
 - **Views** take an access level like tables, and pages can only ever read them. A view is how a page shows part of a table it can't read: counts, averages, the latest few rows, chosen columns.
-- greenroom adds a token to each page it serves; `db.js` sends it and keeps it fresh, so a page can stay
-  open for hours. It dies at once when the viewer loses access (signed out, link revoked).
+- greenroom adds a token to each page it serves; `db.js` sends it and keeps it fresh, so a page in use keeps
+  working for up to a day (4 hours idle). It dies at once when the viewer loses access (signed out, link revoked).
 - Nothing records who changed a row. If that matters, have the page write a name the person types.
 
 ## Recipe: a page an agent refreshes

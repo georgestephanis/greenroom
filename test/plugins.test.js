@@ -177,6 +177,7 @@ test('sqlite: MCP creates the database; the browser API obeys the per-table poli
   assert.match(first.headers.get('access-control-expose-headers') || '', /x-gr-doc-token/i, 'readable from the sandboxed page');
   assert.equal((await api(t, fresh, { op: 'tables' })).status, 200, 'the fresh token works');
   assert.equal((await api(t, null, { op: 'tables' })).headers.get('x-gr-doc-token'), null, 'no token without a valid one');
+  assert.equal((await api(t, dt, { op: 'select', table: 'secrets' })).headers.get('x-gr-doc-token'), null, 'a failed call does not renew');
   const tables = await (await api(t, dt, { op: 'tables' })).json();
   assert.deepEqual(tables.tables.map((x) => x.name), ['notes'], 'secrets is off, so invisible');
   assert.equal((await api(t, dt, { op: 'insert', table: 'notes', values: { body: 'hello' } })).status, 200);

@@ -4,7 +4,7 @@ import { matchRule, substituteDestination, computeHeadersForPath } from './routi
 import { parseCookies, SESSION_COOKIE, verifyPassword } from './auth.js';
 import {
   applySpaceHeaders, filterTenantHeaders, viewerCookieName, signViewer, verifyViewer, viewerSetCookie,
-  signDocToken, verifyDocToken, rewriteSetCookie, isDocumentRequest,
+  renewDocToken, verifyDocToken, rewriteSetCookie, isDocumentRequest,
 } from './security.js';
 import { esc } from './util.js';
 
@@ -118,7 +118,7 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
       // (a revoked link, a privacy change or a signed-out member ends access before the token expires).
       const v = verifyDocToken(config.secret, space, req.headers['x-gr-doc-token']);
       if (!v || !(space.privacy === 'public' || liveViewer(space, v))) return send(res, 401, 'Document token required', { 'Cache-Control': 'no-store' });
-      fresh = signDocToken(config.secret, space, v); // sliding: a page in use never runs out
+      fresh = renewDocToken(config.secret, space, v); // sliding, up to a cap from when the page was served
     } else if (space.privacy !== 'public') {
       const cookies = parseCookies(req.headers.cookie), s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
       if (!liveViewer(space, viewerFor(space, cookies)) && !(s && auth.activeUser(s.user_id))) return send(res, 401, 'Sign in required', { 'Cache-Control': 'no-store' });
@@ -141,7 +141,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     const cookies = rewriteSetCookie(r.cookies, space);
     if (cookies.length) res.setHeader('Set-Cookie', cookies);
     applySpaceHeaders(res, { noindex: !!space.noindex });
-    if (fresh) res.setHeader('X-Gr-Doc-Token', fresh); // after the plugin's headers, so it can't be overridden
+    // Only a call that worked renews; set after the plugin's headers, so a plugin can't override it.
+    if (fresh && (r.status ?? 200) < 400) res.setHeader('X-Gr-Doc-Token', fresh);
     const out = r.json !== undefined ? JSON.stringify(r.json) : (r.body ?? '');
     res.setHeader('Content-Type', r.type ?? (r.json !== undefined ? 'application/json' : 'text/plain; charset=utf-8'));
     res.setHeader('Cache-Control', token ? 'no-store' : 'public, max-age=300');

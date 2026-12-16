@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, client, setupAdmin } from './helpers.js';
-import { SPACE_CSP, rewriteSetCookie, signViewer, verifyViewer, signDocToken, verifyDocToken, injectDocToken } from '../src/security.js';
+import { SPACE_CSP, rewriteSetCookie, signViewer, verifyViewer, signDocToken, verifyDocToken, renewDocToken, injectDocToken, DOC_TOKEN_TTL_MS, DOC_TOKEN_MAX_MS } from '../src/security.js';
 import { PREVIEW_SANDBOX } from '../src/dashboard.js';
 
 const files = (o) => Object.entries(o).map(([path, content]) => ({ path, content }));
@@ -126,9 +126,16 @@ test('rule 7: doc token is space-bound and injected into documents only', () => 
   assert.ok(!verifyDocToken('s', B, tok));
   assert.ok(!verifyDocToken('s', A, signDocToken('s', A, undefined, -1)));
   // long enough for a page left open while someone reads and types
-  const exp = Number(tok.split('.').at(-2));
-  assert.ok(exp - Date.now() > 11 * 60 * 60e3, 'doc tokens last hours, not minutes');
-  assert.deepEqual(verifyDocToken('s', A, signDocToken('s', A, { kind: 'link', subject: 'grt_x' })), { kind: 'link', subject: 'grt_x' });
+  const parts = (t) => t.split('.').slice(-3, -1).map(Number); // [exp, iat]
+  assert.ok(parts(tok)[0] - Date.now() > 3 * 60 * 60e3, 'doc tokens last hours, not minutes');
+  // renewal keeps when the page was served, and stops at the cap
+  const old = Date.now() - 23 * 60 * 60e3;
+  const renewed = renewDocToken('s', A, verifyDocToken('s', A, signDocToken('s', A, undefined, DOC_TOKEN_TTL_MS, old)));
+  assert.equal(parts(renewed)[1], old, 'issue time carried over');
+  assert.ok(parts(renewed)[0] <= old + DOC_TOKEN_MAX_MS, 'expiry never passes the cap');
+  assert.equal(renewDocToken('s', A, { kind: 'public', subject: '-', iat: Date.now() - DOC_TOKEN_MAX_MS - 1 }), null, 'no renewal past the cap');
+  const { kind, subject } = verifyDocToken('s', A, signDocToken('s', A, { kind: 'link', subject: 'grt_x' }));
+  assert.deepEqual({ kind, subject }, { kind: 'link', subject: 'grt_x' });
   assert.match(injectDocToken('<html><head><title>x</title></head>', tok), /<head><meta name="greenroom-doc-token" content="/);
 });
 
