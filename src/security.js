@@ -114,6 +114,22 @@ export function verifyDocToken(secret, space, token) {
   const [spaceId, kind, subject, exp, iat] = body.split('.');
   return spaceId === space.id && Number(exp) >= Date.now() ? { kind, subject, iat: Number(iat) || Number(exp) - DOC_TOKEN_TTL_MS } : null;
 }
+/** Why a token verifyDocToken refused can't be used: 'expired' if it is genuine and for this space but past
+ *  its expiry, else 'invalid'. Only for choosing what to tell the person; it grants nothing. */
+export function docTokenProblem(secret, space, token) {
+  const i = (token || '').lastIndexOf('.');
+  if (i < 1) return 'invalid';
+  const body = token.slice(0, i);
+  if (!safeEqual(token.slice(i + 1), hmac(secret, `doc:${body}`))) return 'invalid';
+  return body.split('.')[0] === space.id ? 'expired' : 'invalid';
+}
+// What a page's data call says when its token is refused. db.js puts `error` in the Error it throws, so a
+// page that shows err.message tells people what to do. No closing full stop: pages wrap it in their own text.
+export const DOC_TOKEN_ERRORS = {
+  token_expired: 'This page has been open too long. Copy anything you typed, then reload the page',
+  access_ended: 'Your access to this page has ended (signed out, or the share link was revoked or expired). Copy anything you typed, sign in or open the link again, then reload the page',
+  token_invalid: 'This page needs reloading before it can save or load data. Copy anything you typed, then reload the page',
+};
 /** The same token with a new expiry, keeping when the document was served; null once that is past the cap. */
 export function renewDocToken(secret, space, v) {
   return Date.now() < v.iat + DOC_TOKEN_MAX_MS ? signDocToken(secret, space, v, DOC_TOKEN_TTL_MS, v.iat) : null;

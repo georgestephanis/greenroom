@@ -87,6 +87,9 @@ Rules that shape how you write SQL:
 - greenroom adds a token to each page it serves; `db.js` sends it and keeps it fresh, so a page in use keeps
   working for up to a day (4 hours idle). On a team-only or link space it dies at once when the viewer loses access
   (signed out, link revoked); on a public space anyone can get one by opening the page.
+- When a token is refused, the error `db.js` throws has a plain-language `message` that tells the person what to
+  do (copy what they typed, reload), plus `status` 401 and a `code`: `token_expired`, `access_ended` or
+  `token_invalid`. Show `err.message` near the form, and keep what they typed in the box.
 - Nothing records who changed a row. If that matters, have the page write a name the person types.
 
 ## Recipe: a page an agent refreshes

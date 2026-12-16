@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { boot, client, setupAdmin } from './helpers.js';
 import { definePlugin } from '../src/plugins.js';
+import { signDocToken } from '../src/security.js';
 import { withZip, ZipWriter } from '../src/zip.js';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -172,6 +173,15 @@ test('sqlite: MCP creates the database; the browser API obeys the per-table poli
 
   assert.equal((await api(t, null, { op: 'tables' })).status, 401, 'no token');
   assert.equal((await api(t, 'bogus', { op: 'tables' })).status, 401);
+  // a refused token says why, in words a page can show (db.js puts `error` in the Error it throws)
+  const why = async (tok) => { const r = await api(t, tok, { op: 'tables' }); assert.equal(r.status, 401); assert.match(r.headers.get('access-control-allow-origin') || '', /null/); return r.json(); };
+  assert.equal((await why(null)).code, 'token_invalid');
+  assert.equal((await why('bogus')).code, 'token_invalid');
+  const expired = await why(signDocToken(t.config.secret, t.store.space('demo'), { kind: 'public' }, -1));
+  assert.equal(expired.code, 'token_expired');
+  assert.match(expired.error, /open too long.*reload/);
+  assert.doesNotMatch(expired.error, /\.$/, 'no closing full stop: pages wrap it in their own text');
+  assert.equal((await why(signDocToken('another-secret', t.store.space('demo'), { kind: 'public' }, -1))).code, 'token_invalid', 'a forged token is not called expired');
   const first = await api(t, dt, { op: 'tables' });
   const fresh = first.headers.get('x-gr-doc-token');
   assert.ok(fresh && fresh !== dt, 'each call hands back a fresh doc token');
@@ -338,6 +348,7 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   const ltFresh = (await api(t, lt, { op: 'tables' })).headers.get('x-gr-doc-token');
   await admin.post(`/api/spaces/demo/links/${l.id}/revoke`, {});
   assert.equal(await tables(lt), 401, 'revoked link');
+  assert.equal((await (await api(t, lt, { op: 'tables' })).json()).code, 'access_ended');
   assert.equal(await tables(ltFresh), 401, 'a refreshed token is bound to the same link');
 
   // ...and when the space goes team-only
