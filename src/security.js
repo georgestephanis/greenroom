@@ -92,21 +92,31 @@ export function viewerSetCookie(space, signed) {
   return `${viewerCookieName(space)}=${signed.value}; Path=/s/${space.slug}/; HttpOnly; Secure; SameSite=None; Max-Age=${maxAge}`;
 }
 
-// Rule 7: per-document token for data-API writes. Short-lived, bound to one space and to the viewer the
-// document was served to (kind + link id or session id), so core can re-check that viewer on every call.
+// Rule 7: per-document token for data-API writes. Bound to one space and to the viewer the document was
+// served to (kind + link id or session id), so core re-checks that viewer on every call: losing access ends
+// the token at once, whatever its expiry. The expiry bounds a leaked token: DOC_TOKEN_TTL_MS after its last
+// use (core hands back a renewed one on each call that works, x-gr-doc-token), and never more than
+// DOC_TOKEN_MAX_MS after the document was served, when the page must be reloaded.
 // Only readable by the document it was injected into (a <meta> tag). Used by the sqlite plugin (M5).
-export function signDocToken(secret, space, viewer = { kind: 'public' }, ttlMs = 10 * 60e3) {
-  const body = `${space.id}.${viewer.kind}.${viewer.subject || '-'}.${Date.now() + ttlMs}`;
+export const DOC_TOKEN_TTL_MS = 4 * 60 * 60e3;
+export const DOC_TOKEN_MAX_MS = 24 * 60 * 60e3;
+export function signDocToken(secret, space, viewer = { kind: 'public' }, ttlMs = DOC_TOKEN_TTL_MS, issuedAt = Date.now()) {
+  const exp = Math.min(Date.now() + ttlMs, issuedAt + DOC_TOKEN_MAX_MS);
+  const body = `${space.id}.${viewer.kind}.${viewer.subject || '-'}.${exp}.${issuedAt}`;
   return `${body}.${hmac(secret, `doc:${body}`)}`;
 }
-/** Returns { kind, subject } for a valid token, else null. Callers still check the viewer is live. */
+/** Returns { kind, subject, iat } for a valid token, else null. Callers still check the viewer is live. */
 export function verifyDocToken(secret, space, token) {
   const i = (token || '').lastIndexOf('.');
   if (i < 1) return null;
   const body = token.slice(0, i);
   if (!safeEqual(token.slice(i + 1), hmac(secret, `doc:${body}`))) return null;
-  const [spaceId, kind, subject, exp] = body.split('.');
-  return spaceId === space.id && Number(exp) >= Date.now() ? { kind, subject } : null;
+  const [spaceId, kind, subject, exp, iat] = body.split('.');
+  return spaceId === space.id && Number(exp) >= Date.now() ? { kind, subject, iat: Number(iat) || Number(exp) - DOC_TOKEN_TTL_MS } : null;
+}
+/** The same token with a new expiry, keeping when the document was served; null once that is past the cap. */
+export function renewDocToken(secret, space, v) {
+  return Date.now() < v.iat + DOC_TOKEN_MAX_MS ? signDocToken(secret, space, v, DOC_TOKEN_TTL_MS, v.iat) : null;
 }
 export function injectDocToken(html, token) {
   const tag = `<meta name="greenroom-doc-token" content="${token}">`;
