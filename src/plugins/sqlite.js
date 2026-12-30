@@ -100,12 +100,24 @@ function filters(db, cols, where) {
   }
   return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args };
 }
-function values(cols, v) {
-  const keys = v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : [];
-  if (!keys.length || keys.some((k) => !cols.includes(k))) throw httpErr(400, 'values must be an object of known columns');
+function values(cols, v, emptyOk) {
+  const keys = v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : null;
+  if (!keys || (!keys.length && !emptyOk) || keys.some((k) => !cols.includes(k))) throw httpErr(400, 'values must be an object of known columns');
   return { keys, args: params(keys.map((k) => v[k])) };
 }
-function structured(dir, policy, b) {
+// Columns the server fills in on every page insert and update, from who the viewer is, so a page can't write
+// someone else's name. Viewers without an account (share links, public spaces) are stamped NULL.
+function stamps(stamp, table, cols, viewer, sent) {
+  // Any case, for tables and columns: SQLite ignores it, and a mismatch must not quietly leave a column open to pages.
+  const want = Object.entries(stamp ?? {}).filter(([t]) => t.toLowerCase() === table.toLowerCase()).flatMap(([, m]) => Object.entries(m))
+    .map(([c, field]) => [cols.find((x) => x.toLowerCase() === c.toLowerCase()), field, c]);
+  for (const [c, , named] of want) {
+    if (!c) throw httpErr(409, `The stamp setting names the column "${named}", which the table "${table}" does not have`);
+    if (sent.includes(c)) throw httpErr(400, `${c} is filled in by the server; leave it out`);
+  }
+  return { keys: want.map(([c]) => c), args: want.map(([, field]) => (viewer?.kind === 'team' ? viewer[field] : null)) };
+}
+function structured(dir, { tables: policy, stamp }, b, viewer) {
   if (!b || typeof b !== 'object') throw httpErr(400, 'Bad request');
   return withDb(dir, { readOnly: b.op === 'select' || b.op === 'tables' }, (db) => {
     if (!db) { if (b.op === 'tables') return { tables: [] }; throw httpErr(404, 'This space has no database yet'); }
@@ -116,6 +128,11 @@ function structured(dir, policy, b) {
     if (b.op !== 'select' && isView(db, b.table)) throw httpErr(403, `${b.table} is a view; pages can only read it`);
     if (!allows(policy[b.table], b.op)) throw httpErr(403, `This table is ${policy[b.table]}; ${b.op} is not allowed`);
     const cols = columns(db, b.table).map((c) => c.name), t = quote(b.table);
+    const stamped = () => {
+      const s = stamps(stamp, b.table, cols, viewer, Object.keys(b.values ?? {}));
+      const v = values(cols, b.values, s.keys.length > 0); // {} is enough when the server fills in the rest
+      return { keys: [...v.keys, ...s.keys], args: [...v.args, ...s.args] };
+    };
     return wrap(() => {
       if (b.op === 'select') {
         const w = filters(db, cols, b.where);
@@ -133,7 +150,7 @@ function structured(dir, policy, b) {
       // counts the rows) and no constraint text (a UNIQUE error would confirm someone else's value).
       const blind = !allows(policy[b.table], 'select');
       if (b.op === 'insert') {
-        const v = values(cols, b.values);
+        const v = stamped();
         try {
           r = db.prepare(`INSERT INTO ${t} (${v.keys.map(quote).join(', ')}) VALUES (${v.keys.map(() => '?').join(', ')})`).run(...v.args);
         } catch (e) {
@@ -145,7 +162,7 @@ function structured(dir, policy, b) {
         const w = filters(db, cols, b.where);
         if (!w.args.length) throw httpErr(400, `${b.op} needs at least one filter`);
         if (b.op === 'update') {
-          const v = values(cols, b.values);
+          const v = stamped();
           r = db.prepare(`UPDATE ${t} SET ${v.keys.map((k) => `${quote(k)} = ?`).join(', ')}${w.sql}`).run(...v.args, ...w.args);
         } else r = db.prepare(`DELETE FROM ${t}${w.sql}`).run(...w.args);
       }
@@ -217,7 +234,10 @@ export default definePlugin({
   // them, share-link viewers included. So `db` alone may only open a closed table for reading (off -> read)
   // or narrow access; any other widening (letting pages add or change rows, or read a table they could only
   // insert into) also takes `share`. Judged on the space's state before and after, so switching the plugin
-  // back on over access a person had granted counts as granting it again.
+  // back on over access a person had granted counts as granting it again. Any change to `stamp` takes `share`
+  // too: adding one shows members' names to whoever reads the table, removing one lets pages forge them.
+  // Opening an already stamped table for reading stays `db`, like any other table: names in it are data, and
+  // `db` could copy them to a new table anyway.
   agent: {
     perm: 'db',
     needs: ({ before, after }) => {
@@ -226,7 +246,7 @@ export default definePlugin({
         const was = ops(before, t), gained = [...ops(after, t)].filter((op) => !was.has(op));
         if (gained.length && !(was.size === 0 && gained.length === 1 && gained[0] === 'select')) return ['share'];
       }
-      return [];
+      return JSON.stringify(before.settings.stamp) === JSON.stringify(after.settings.stamp) ? [] : ['share'];
     },
   },
   spaceSettings: {
@@ -236,6 +256,8 @@ export default definePlugin({
       flags: { select: 'Read', insert: 'Add rows', update: 'Edit and delete' },
       valueFlags: Object.fromEntries(POLICY.map((p) => [p, ALLOW[p].filter((op) => op !== 'delete')])),
     },
+    // { table: { column: 'name' | 'id' } }
+    stamp: { type: 'map', nested: true, values: ['name', 'id'], default: {}, label: 'Columns filled in with the signed-in person when a page adds or changes a row (table.column: name or id, one per line). Anyone who can read the table sees them.' },
     snapshots: { type: 'enum', values: ['off', 'schema', 'publish', 'manual'], default: 'schema', label: 'Snapshots: off, on schema change, on every publish, manual' },
     keep: { type: 'number', min: 1, max: 100, default: 10, label: 'Snapshots to keep' },
   },
@@ -295,12 +317,12 @@ export default definePlugin({
     });
     ctx.serve({
       path: '/_gr/db', methods: ['POST'], auth: 'token',
-      handler: ({ body, settings, dir }) => ({ json: structured(dir, settings.tables, body) }),
+      handler: ({ body, settings, dir, viewer }) => ({ json: structured(dir, settings, body, viewer) }),
     });
 
     const slugArg = { slug: { type: 'string', description: 'Space slug' } };
     ctx.mcp.tool('db_schema', { description: 'Tables and columns of the space’s SQLite database, with each table’s browser access policy.', inputSchema: { type: 'object', properties: {}, required: [] }, perm: 'db' },
-      ({ dir, settings }) => withDb(dir, { readOnly: true }, (db) => ({ tables: db ? objects(db).map(({ name: t, type }) => ({ name: t, ...(type === 'view' && { view: true }), access: settings.tables[t] ?? 'off', columns: columns(db, t) })) : [] })));
+      ({ dir, settings }) => withDb(dir, { readOnly: true }, (db) => ({ tables: db ? objects(db).map(({ name: t, type }) => ({ name: t, ...(type === 'view' && { view: true }), access: settings.tables[t] ?? 'off', stamp: Object.entries(settings.stamp).find(([k]) => k.toLowerCase() === t.toLowerCase())?.[1], columns: columns(db, t) })) : [] })));
     ctx.mcp.tool('db_query', { description: `Run one read-only SQL statement (SELECT, WITH or EXPLAIN) with ? parameters. Up to ${MAX_ROWS} rows; BLOBs come back as { base64 }.`, inputSchema: { type: 'object', properties: { sql: { type: 'string' }, params: { type: 'array' } }, required: ['sql'] }, perm: 'db' },
       ({ args, dir }) => withDb(dir, { readOnly: true }, (db) => {
         if (!db) throw httpErr(404, 'This space has no database yet');

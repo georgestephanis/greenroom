@@ -357,6 +357,7 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   await c2.fetch(new URL(l2.url).pathname + new URL(l2.url).search, { headers: DOC });
   const lt2 = await docToken(c2);
   assert.equal(await tables(lt2), 200);
+  assert.equal((await c2.fetch('/s/demo/_gr/db.js')).status, 200, 'link viewer');
   await admin.post('/api/spaces/demo', { privacy: 'team' }, 'PATCH');
   assert.equal(await tables(lt2), 401, 'team-only now');
 
@@ -371,6 +372,151 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   await admin.post('/api/logout', {});
   assert.equal(await tables(tt), 401, 'signed out');
   assert.equal(await tables(ttFresh), 401, 'a refreshed token dies with the session too');
+});
+
+test('sqlite: stamped columns record the signed-in person, and a page cannot write them itself', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['db', 'share', 'read']);
+  const dbOnly = await token(admin, ['db', 'read']);
+  const set = (tk, settings) => mcp(t, tk, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings });
+  const rows = async () => sc(await mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT done, by, by_id FROM tasks ORDER BY id' })).rows;
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE tasks (id INTEGER PRIMARY KEY, done INT, by TEXT, by_id TEXT)' });
+  // the table name matches in any case, as in SQLite, so a slip can't leave the column open
+  assert.ok(!(await set(tok, { tables: { tasks: 'read+write' }, stamp: { Tasks: { by: 'name', by_id: 'id' } } })).body.result.isError);
+  const me = t.db.prepare('SELECT id FROM users').get().id;
+  const where = [{ col: 'id', op: '=', value: 1 }];
+
+  const dt = await docToken(admin);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 0 } })).status, 200);
+  assert.deepEqual(await rows(), [{ done: 0, by: 'Ada', by_id: me }]);
+  for (const op of ['insert', 'update']) {
+    const r = await api(t, dt, { op, table: 'tasks', values: { done: 1, by: 'Mallory' }, where });
+    assert.equal(r.status, 400, op);
+    assert.match((await r.json()).error, /by is filled in by the server/);
+  }
+
+  // a share-link viewer can write, and overwrites the stamp with "no account"
+  const c = client(t.base), u = new URL((await link(admin, 'Acme')).url);
+  await c.fetch(u.pathname + u.search, { headers: DOC });
+  assert.equal((await api(t, await docToken(c), { op: 'update', table: 'tasks', values: { done: 1 }, where })).status, 200);
+  assert.deepEqual(await rows(), [{ done: 1, by: null, by_id: null }]);
+  // a member with no display name never shows as their email
+  t.db.prepare('UPDATE users SET display_name = NULL').run();
+  assert.equal((await api(t, await docToken(admin), { op: 'update', table: 'tasks', values: { done: 2 }, where })).status, 200);
+  assert.deepEqual(await rows(), [{ done: 2, by: 'Team member', by_id: me }]);
+  // on a public space everyone is anonymous, a member's older token included
+  await admin.post('/api/spaces/demo', { privacy: 'public' }, 'PATCH');
+  for (const pt of [await docToken(client(t.base)), dt]) {
+    assert.equal((await api(t, pt, { op: 'insert', table: 'tasks', values: { done: 3 } })).status, 200);
+    assert.deepEqual((await rows()).at(-1), { done: 3, by: null, by_id: null });
+  }
+
+  // changing a stamp needs share; a missing column is refused with its name, not written around
+  assert.equal((await set(dbOnly, { stamp: { Tasks: 'off' } })).status, 403);
+  assert.ok((await set(tok, { stamp: { Tasks: { by: 'email' } } })).body.result.isError);
+  await set(tok, { stamp: { Tasks: { nope: 'name' } } });
+  const bad = await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 4 } });
+  assert.equal(bad.status, 409);
+  assert.match((await bad.json()).error, /"nope".*"tasks"/);
+
+  // the dashboard shows it as table.column lines and saves it back
+  assert.match(await (await admin.fetch('/spaces/demo')).text(), /<textarea name="s_stamp"[^>]*>Tasks\.nope: name</);
+  const save = (s_stamp, was) => admin.post('/api/spaces/demo/plugins/sqlite', { enabled: '1', s_stamp, ...(was !== undefined && { 's_stamp.was': was }) }, 'PUT').then((r) => r.status);
+  const stamp = () => JSON.parse(JSON.stringify(t.plugins.settings(t.store.space('demo'), 'sqlite').stamp));
+  assert.equal(await save('tasks.by: name\ntasks.by_id: id\n'), 200);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').stamp, { tasks: { by: 'name', by_id: 'id' } });
+  assert.equal(await save('tasks: name'), 400);
+  assert.equal(await save('tasks.by: name\ntasks.by_id', 'tasks.by: name'), 400, 'an unfinished line is refused, not dropped');
+
+  // a form drawn before the stamp was set doesn't undo it, and an edit changes only the lines edited
+  assert.match(await (await admin.fetch('/spaces/demo')).text(), /name="s_stamp\.was" value="tasks\.by: name\ntasks\.by_id: id"/);
+  assert.equal(await save('', ''), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' } });
+  assert.equal(await save('other.by: name', ''), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' }, other: { by: 'name' } });
+  assert.equal(await save('tasks.by: name\r\n', 'tasks.by: name\r\nother.by: name'), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' } });
+
+  assert.equal(await save('tasks.by: name\ntasks.done: id', 'tasks.by: name'), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id', done: 'id' } }, "a column added meanwhile stays");
+  assert.equal(await save('tasks.by: name', 'tasks.by: name\ntasks.done: id'), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' } });
+
+  // one table, one rule, however it is spelled
+  assert.equal(await save('tasks.by: name\nTasks.by: id'), 400);
+  assert.equal(await save('tasks.by: name\ntasks.BY: id'), 400);
+  await set(tok, { stamp: { TASKS: { BY: 'id' } } });
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { by: 'Mallory' } })).status, 400);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 5 } })).status, 200, 'columns match in any case too');
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: {} })).status, 200, 'the stamp alone is a row');
+  assert.equal((await api(t, dt, { op: 'update', table: 'tasks', values: {}, where })).status, 200);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks' })).status, 400);
+  await set(tok, { stamp: { TASKS: { by: 'id' } } });
+  assert.deepEqual(stamp(), { TASKS: { by: 'id' } });
+  assert.deepEqual(sc(await mcp(t, tok, 'db_schema', { slug: 'demo' })).tables.find((r) => r.name === 'tasks').stamp, { by: 'id' });
+  await set(tok, { stamp: { tasks: 'off' } });
+  assert.deepEqual(stamp(), {});
+  await save('__proto__.polluted: name');
+  assert.equal({}.polluted, undefined);
+  assert.equal(await save(''), 200);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').stamp, {});
+});
+
+test('sqlite: a member who opens a share link is still stamped as themselves', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE tasks (id INTEGER PRIMARY KEY, by TEXT, n INT)' });
+  await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { tasks: 'read+write' }, stamp: { tasks: { by: 'name' } } } });
+  const u = new URL((await link(admin, 'Acme')).url);
+  const last = async () => sc(await mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT by FROM tasks ORDER BY id DESC LIMIT 1' })).rows[0].by;
+  const add = async (dt) => assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { n: 1 } })).status, 200);
+  // link first (the dashboard cookie not sent), dashboard after: the member comes first
+  const c = client(t.base), jar = (re) => [...c.jar].filter(([k]) => re.test(k));
+  await c.fetch(u.pathname + u.search, { headers: DOC });
+  await add(await docToken(c));
+  assert.equal(await last(), null);
+  const linkCookie = jar(/^grv_/);
+  for (const [k, v] of admin.jar) if (!/^grv_/.test(k)) c.jar.set(k, v);
+  await add(await docToken(c));
+  assert.equal(await last(), 'Ada');
+  assert.match((await c.fetch('/s/demo/', { headers: DOC })).headers.get('set-cookie'), /_t=/, 'renewed on every visit from the dashboard');
+  // the member cookie alone, as from the sandbox, still names them, and following the link again doesn't change that
+  for (const [k] of admin.jar) if (!/^grv_/.test(k)) c.jar.delete(k);
+  const memberOnly = jar(/_t$/).map(([k, v]) => `${k}=${v}`).join();
+  assert.equal((await fetch(t.base + '/s/demo/_gr/db.js', { headers: { cookie: memberOnly } })).status, 200);
+  await c.fetch(u.pathname + u.search, { headers: DOC });
+  await add(await docToken(c));
+  assert.equal(await last(), 'Ada');
+  // when it runs out, the link they opened still lets them in
+  for (const [k] of jar(/_t$/)) c.jar.delete(k);
+  assert.deepEqual(jar(/^grv_/), linkCookie);
+  await add(await docToken(c));
+  assert.equal(await last(), null);
+});
+
+test('sqlite: signing in as someone else on the same browser stamps the new person', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE tasks (id INTEGER PRIMARY KEY, by TEXT, n INT)' });
+  await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { tasks: 'read+write' }, stamp: { tasks: { by: 'name' } } } });
+  const insert = (dt) => api(t, dt, { op: 'insert', table: 'tasks', values: { n: 1 } });
+  const last = () => mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT by FROM tasks ORDER BY id DESC LIMIT 1' }).then((r) => sc(r).rows[0].by);
+  const adas = await docToken(admin); // leaves Ada's viewer cookie in this browser
+  assert.equal((await insert(adas)).status, 200);
+  assert.equal(await last(), 'Ada');
+  const { invite } = await (await admin.post('/api/invites', { role: 'member' })).json();
+  // Ada signing in again keeps the pages she has open working, without a longer session
+  const live = () => t.db.prepare('SELECT id, expires_at FROM sessions WHERE revoked_at IS NULL').all();
+  const before = live();
+  assert.equal((await admin.post('/api/login', { email: 'ada@example.com', password: 'correct horse battery' })).status, 200);
+  assert.equal((await insert(adas)).status, 200);
+  assert.deepEqual(live(), before);
+  assert.equal((await admin.json('/api/invites/accept', { token: invite.split('/').pop(), name: 'Bob', email: 'bob@example.com', password: 'bob password 123' }, 'POST', { 'x-csrf-token': admin.csrf })).status, 201);
+  assert.equal((await insert(adas)).status, 401, "Ada's session ended when Bob's replaced it");
+  // even with that session live, the dashboard cookie decides
+  t.db.prepare('UPDATE sessions SET revoked_at = NULL').run();
+  assert.equal((await insert(await docToken(admin))).status, 200);
+  assert.equal(await last(), 'Bob');
 });
 
 test('sqlite: raw SQL over MCP needs the db scope, stays in this space file, and is guarded', async (x) => {

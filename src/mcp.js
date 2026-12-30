@@ -37,7 +37,7 @@ export const TOOLS = [
   { name: 'revoke_share_link', description: 'Revoke a share link; anyone holding it loses access at once.', inputSchema: obj({ ...slugArg, id: { type: 'string', description: 'Link id from create_share_link' } }) },
   {
     name: 'configure_plugin',
-    description: 'Switch a plugin on or off for a space and/or change its settings, for plugins that allow agents to (sqlite: needs db, and share to let pages add or change rows: insert, read+insert, read+write). An admin must have enabled the plugin for the instance. Map settings such as sqlite "tables" are merged per key; "off" removes a key. Returns the plugin\'s state for the space.',
+    description: 'Switch a plugin on or off for a space and/or change its settings, for plugins that allow agents to (sqlite: needs db, and share to let pages add or change rows (insert, read+insert, read+write) or to change "stamp", the columns filled in with who wrote a row). An admin must have enabled the plugin for the instance. Map settings such as sqlite "tables" are merged per key; "off" removes a key. Returns the plugin\'s state for the space.',
     inputSchema: obj({ ...slugArg, plugin: { type: 'string' }, enabled: { type: 'boolean' }, settings: { type: 'object' } }, ['slug', 'plugin']),
   },
   {
@@ -174,7 +174,9 @@ export function createMcp({ store, db, plugins }) {
         // Map settings merge per key, so changing one table's access leaves the others alone.
         settings = Object.fromEntries(Object.entries(a.settings).map(([k, v]) => {
           if (spec[k]?.type !== 'map' || !v || typeof v !== 'object' || Array.isArray(v)) return [k, v];
-          const m = { ...cur[k], ...v };
+          const sent = new Set(Object.keys(v).map((key) => key.toLowerCase()));
+          const kept = Object.entries(cur[k] ?? {}).filter(([key]) => !spec[k].nested || !sent.has(key.toLowerCase())); // nested keys match in any case
+          const m = { ...Object.fromEntries(kept), ...v };
           for (const key of Object.keys(m)) if (m[key] === 'off') delete m[key];
           if (Object.keys(m).length > 100) throw httpErr(400, `At most 100 entries in "${k}"; set some to "off" first`);
           return [k, m];

@@ -29,7 +29,7 @@ export default definePlugin({
 
 - **`name`** is lowercase letters, digits and dashes. It names the data directory, the settings row and the bundle path.
 - **`spaceSettings`** is a spec, not code. Types: `bool`, `string` (`max`), `number` (`min`, `max`), `enum` (`values`) and
-  `map` (identifier keys to strings). Core validates every save and every import against it and draws the dashboard form from it.
+  `map` (identifier keys to one of `values`; with `nested: true`, identifier -> identifier -> value, typed as `a.b: value` lines). Core validates every save and every import against it and draws the dashboard form from it.
   Settings arrive in your hooks already cleaned and defaulted.
 - **`agent`** (optional) lets agents switch the plugin on for a space and change its settings through the `configure_plugin`
   MCP tool: `{ perm, needs }`. `perm` is the permission that takes (`db` for sqlite; `read` is not allowed). `needs({ before, after })`
@@ -50,7 +50,7 @@ export default definePlugin({
 | Hook | What it does |
 | --- | --- |
 | `ctx.transform(fn)` | Rewrite HTML documents as they are served. `fn({html, viewer, settings, docToken})` returns new HTML or nothing. `viewer.kind` is `team`, `link` (with `viewer.label`, the share link's label) or `public`. Only document loads of 200 HTML responses up to 8 MB are offered; stored files never change. |
-| `ctx.serve({path, methods, auth, handler})` | A route under `/s/{slug}/_gr/…`. `auth: 'token'` needs the document token core puts in pages (4 hours from its last use, renewed by core on each call that works through the `x-gr-doc-token` response header, for at most 24 hours after the page was served) (`ctx.transform` + `docToken()`); `'none'` is for public, secret-free assets. The handler gets parsed JSON and returns `{json}` or `{type, body}`. Core answers CORS (opaque origin only, no credentials) itself. |
+| `ctx.serve({path, methods, auth, handler})` | A route under `/s/{slug}/_gr/…`. `auth: 'token'` needs the document token core puts in pages (4 hours from its last use, renewed by core on each call that works through the `x-gr-doc-token` response header, for at most 24 hours after the page was served) (`ctx.transform` + `docToken()`); `'none'` is for public, secret-free assets. The handler gets parsed JSON and, on `token` routes, `viewer`: `{kind: 'team', id, name}` for a signed-in member (their user id and display name), `{kind: 'link', label}` or `{kind: 'public'}` (everyone on a public space, members included). Core resolves it from the token on each call; it never holds an email, session id or link id. It returns `{json}` or `{type, body}`. Core answers CORS (opaque origin only, no credentials) itself. |
 | `ctx.mcp.tool(name, {description, inputSchema, perm}, handler)` | An MCP tool. Core resolves the credential and checks `perm` (`read`, `publish`, `db`, …) for the space before your handler runs; you never receive the credential. |
 | `ctx.on('version.created' \| 'space.deleted', fn)` | Events. Errors are logged, never fatal. |
 | `ctx.export(fn)` / `ctx.import(fn)` | Add files to both export zips; read them back on import. Core handles `settings.json`. |

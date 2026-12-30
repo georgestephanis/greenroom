@@ -84,18 +84,18 @@ test('shared checklist example: a read+write table needs db and share, then the 
   const { t, admin, token } = await world(x, ['publish', 'db', 'share', 'read']);
   const dbOnly = (await (await admin.post('/api/tokens', { name: 'db only', spaces: ['demo'], perms: ['db', 'read'] })).json()).token;
   await mcp(t, token, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', enabled: true });
-  await mcp(t, token, 'db_exec', { slug: 'demo', sql: ['CREATE TABLE checklist (id INTEGER PRIMARY KEY, item TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, updated_at TEXT)', "INSERT INTO checklist (item) VALUES ('First item')"] });
+  await mcp(t, token, 'db_exec', { slug: 'demo', sql: ['CREATE TABLE checklist (id INTEGER PRIMARY KEY, item TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, updated_at TEXT, updated_by TEXT)', "INSERT INTO checklist (item) VALUES ('First item')"] });
   const refused = await fetch(t.base + '/mcp', { method: 'POST', headers: { authorization: `Bearer ${dbOnly}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'configure_plugin', arguments: { slug: 'demo', plugin: 'sqlite', settings: { tables: { checklist: 'read+write' } } } } }) });
   assert.equal(refused.status, 403, 'writable from pages needs share');
-  const ok = await mcp(t, token, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { checklist: 'read+write' } } });
+  const ok = await mcp(t, token, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { checklist: 'read+write' }, stamp: { checklist: { updated_by: 'name' } } } });
   assert.equal(ok.structuredContent.settings.tables.checklist, 'read+write');
 
   await admin.post('/api/spaces/demo/versions', { files: [{ path: 'index.html', content: read('shared-checklist/index.html') }] });
   const dt = await docToken(admin);
   assert.equal((await api(t, dt, { op: 'insert', table: 'checklist', values: { item: 'Added from the page' } })).status, 200);
   assert.equal((await api(t, dt, { op: 'update', table: 'checklist', values: { done: 1 }, where: [{ col: 'id', op: '=', value: 1 }] })).status, 200);
-  const rows = (await mcp(t, token, 'db_query', { slug: 'demo', sql: 'SELECT item, done FROM checklist ORDER BY id' })).structuredContent.rows;
-  assert.deepEqual(rows, [{ item: 'First item', done: 1 }, { item: 'Added from the page', done: 0 }]);
+  const rows = (await mcp(t, token, 'db_query', { slug: 'demo', sql: 'SELECT item, done, updated_by FROM checklist ORDER BY id' })).structuredContent.rows;
+  assert.deepEqual(rows, [{ item: 'First item', done: 1, updated_by: 'Ada' }, { item: 'Added from the page', done: 0, updated_by: 'Ada' }], 'who did it, with no prompt');
 });
 
 // Each form example's setup.sql, run as the skill says: one db_exec with the statements as an array.

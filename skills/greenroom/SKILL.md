@@ -90,7 +90,16 @@ Rules that shape how you write SQL:
 - When a token is refused, the error `db.js` throws has a plain-language `message` that tells the person what to
   do (copy what they typed, reload), plus `status` 401 and a `code`: `token_expired`, `access_ended` or
   `token_invalid`. Show `err.message` near the form, and keep what they typed in the box.
-- Nothing records who changed a row. If that matters, have the page write a name the person types.
+- To record who changed a row, name the columns the server should fill in with the `stamp` setting (needs
+  `share` as well as `db`): `settings: { stamp: { tasks: { updated_by: "name", updated_by_id: "id" } } }`.
+  Every insert and update from a page sets them to the signed-in person's display name and user id.
+  - The page must leave those columns out; sending one is a 400. Read them back like any other column.
+  - Share-link viewers, and everyone on a public space (members too), are stamped NULL, so don't make the
+    columns `NOT NULL` if they can write.
+  - Create the columns first: naming a missing one makes every page write to that table fail with an error that says so.
+  - Anyone who can read the table sees the names, share-link viewers included.
+  - `db_exec` is not stamped (set the column yourself), and a deleted row takes its stamp with it.
+  - Merges per table: send all of a table's stamped columns each time; `{ tasks: "off" }` removes them.
 
 ## Recipe: a page an agent refreshes
 
@@ -127,9 +136,9 @@ Worked example: [`examples/shared-checklist/`](../../examples/shared-checklist/)
 
 ```
 configure_plugin { slug, plugin: "sqlite", enabled: true }
-db_exec          { slug, sql: ["CREATE TABLE checklist (id INTEGER PRIMARY KEY, item TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, updated_at TEXT)",
+db_exec          { slug, sql: ["CREATE TABLE checklist (id INTEGER PRIMARY KEY, item TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, updated_at TEXT, updated_by TEXT)",
                               "INSERT INTO checklist (item) VALUES ('First item')"] }
-configure_plugin { slug, plugin: "sqlite", settings: { tables: { checklist: "read+write" } } }   // needs share
+configure_plugin { slug, plugin: "sqlite", settings: { tables: { checklist: "read+write" }, stamp: { checklist: { updated_by: "name" } } } }   // needs share
 publish          { slug, files: [{ path: "index.html", content: … }] }
 ```
 

@@ -52,7 +52,11 @@ function crossSite(req) {
 }
 
 export function createSpaceHandler({ store, auth, config, clientIp, throttle, plugins }) {
-  const viewerFor = (space, cookies) => verifyViewer(config.secret, space, cookies[viewerCookieName(space)]);
+  // The session id ('team') or link id ('link') in this space's cookie of that kind, else null.
+  const viewerFor = (space, cookies, kind) => {
+    const v = verifyViewer(config.secret, space, cookies[viewerCookieName(space, kind)]);
+    return v?.kind === kind ? v.subject : null;
+  };
 
   // A visit with ?key=: check the link, maybe the password, spend one use, set the space+link-bound
   // cookie, then redirect to the URL without the key.
@@ -61,8 +65,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     const gone = () => send(res, 410, page(brand, 'This link is no longer active', 'It may have expired or been switched off. Ask whoever sent it for a new one.'), HTML);
     let g = store.linkByKey(space, url.searchParams.get('key'));
     if (!store.linkLive(space, g)) return gone();
-    const v = viewerFor(space, cookies);
-    if (v?.kind === 'link' && v.subject === g.id) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
+    const v = viewerFor(space, cookies, 'link');
+    if (v === g.id) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
     if (g.max_uses != null && g.uses_count >= g.max_uses) return gone();
     // Link previews (Slack, Outlook Safe Links) fetch with GET or HEAD. HEAD never spends; a link with a
     // password or max uses spends only from a POST, so an unfurler can't burn a one-use link.
@@ -92,9 +96,16 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     return send(res, 303, '', { 'Set-Cookie': viewerSetCookie(space, signed), Location: clean, 'Cache-Control': 'no-store' });
   }
 
-  // Is this viewer ({ kind, subject }) allowed into the non-public space right now? Reads the session or link row.
-  const liveViewer = (space, v) => (v?.kind === 'team' && !!auth.sessionUser(v.subject))
-    || (v?.kind === 'link' && store.linkLive(space, store.link(space, v.subject)));
+  // Who is this viewer ({ kind, subject }), if allowed into the non-public space right now, else null. Reads the
+  // session or link row. The result is what plugins get: never the session id, the link id or an email.
+  const liveViewer = (space, v) => {
+    if (v?.kind === 'team') {
+      const u = auth.sessionUser(v.subject);
+      return u && { kind: 'team', id: u.id, name: u.display_name || 'Team member' };
+    }
+    const g = v?.kind === 'link' && store.link(space, v.subject);
+    return g && store.linkLive(space, g) ? { kind: 'link', label: g.name } : null;
+  };
 
   // A plugin route under /_gr/. Core has already set the sandbox headers; here it checks the credential
   // (a per-document token, rule 7), runs the handler, and filters what comes back (rules 2 and 5).
@@ -112,12 +123,13 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     }
     const m = req.method === 'HEAD' ? 'GET' : req.method;
     if (!route.methods.includes(m)) return send(res, 405, 'Method not allowed', { Allow: route.methods.join(', ') });
-    let fresh = '';
+    let fresh = '', viewer;
     if (token) {
       // The token says who the document was served to; that viewer must still be allowed in right now
       // (a revoked link, a privacy change or a signed-out member ends access before the token expires).
       const v = verifyDocToken(config.secret, space, req.headers['x-gr-doc-token']);
-      if (!v || !(space.privacy === 'public' || liveViewer(space, v))) {
+      viewer = v && (space.privacy === 'public' ? { kind: 'public' } : liveViewer(space, v));
+      if (!viewer) {
         const sent = req.headers['x-gr-doc-token'];
         const code = v ? 'access_ended' : docTokenProblem(config.secret, space, sent) === 'expired' ? 'token_expired' : 'token_invalid';
         return send(res, 401, JSON.stringify({ error: DOC_TOKEN_ERRORS[code], code }), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -125,7 +137,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
       fresh = renewDocToken(config.secret, space, v); // sliding, up to a cap from when the page was served
     } else if (space.privacy !== 'public') {
       const cookies = parseCookies(req.headers.cookie), s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
-      if (!liveViewer(space, viewerFor(space, cookies)) && !(s && auth.activeUser(s.user_id))) return send(res, 401, 'Sign in required', { 'Cache-Control': 'no-store' });
+      const live = ['team', 'link'].some((kind) => liveViewer(space, { kind, subject: viewerFor(space, cookies, kind) }));
+      if (!live && !(s && auth.activeUser(s.user_id))) return send(res, 401, 'Sign in required', { 'Cache-Control': 'no-store' });
     }
     let body;
     if (m !== 'GET') {
@@ -135,7 +148,7 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     }
     let r;
     try {
-      r = await plugins.callRoute(space, route, { req: { method: m, query: Object.fromEntries(url.searchParams) }, body });
+      r = await plugins.callRoute(space, route, { req: { method: m, query: Object.fromEntries(url.searchParams) }, body, viewer });
     } catch (e) {
       r = { status: e.status || 500, json: { error: e.status ? e.message : 'Plugin error' } };
       if (!e.status) console.error(`plugin ${route.plugin}:`, e.message);
@@ -179,28 +192,27 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     let viewedLink = null, who = { kind: 'public' }, subject = ''; // `who` is what plugins may know about the viewer; `subject` goes only into the doc token
     if (keyed) return linkEntry(req, res, url, space, cookies, brand);
     if (space.privacy !== 'public') {
-      const viewer = viewerFor(space, cookies);
+      const member = viewerFor(space, cookies, 'team'), linkId = viewerFor(space, cookies, 'link');
+      const g = linkId && store.link(space, linkId), linkOk = !!g && store.linkLive(space, g);
       let ok = false, deadLink = false;
+      // The Strict dashboard cookie only arrives on same-site navigations. When it does, it says who this is,
+      // whoever the member cookie names (someone may have signed in here before); mint a fresh one each time, as
+      // pages in the sandbox can't renew it. A live link cookie stays, as the way in once the member cookie runs out; a dead one goes.
+      const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
+      if (s && auth.activeUser(s.user_id)) {
+        res.setHeader('Set-Cookie', [viewerSetCookie(space, signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3)),
+          ...(linkId && !linkOk ? [viewerSetCookie(space, { value: '', exp: 0, kind: 'link' })] : [])]);
+        ok = true;
+        who = { kind: 'team' };
+        subject = s.id;
+      }
       // Bound to the dashboard session that minted it: logout or a removed member ends access.
-      if (viewer && viewer.kind === 'team') ok = !!auth.sessionUser(viewer.subject) && !!(who = { kind: 'team' }) && !!(subject = viewer.subject);
+      if (!ok && member && auth.sessionUser(member)) { ok = true; who = { kind: 'team' }; subject = member; }
       // Bound to the link: the row is read on every request, so revoke, expiry and privacy changes are immediate.
-      if (viewer && viewer.kind === 'link') {
-        const g = store.link(space, viewer.subject);
-        ok = store.linkLive(space, g);
+      if (!ok && linkId) {
+        ok = linkOk;
         deadLink = !ok;
         if (ok) { viewedLink = g; who = { kind: 'link', label: g.name }; subject = g.id; }
-      }
-      if (!ok) {
-        // The Strict dashboard cookie only arrives on same-site navigations; use it to mint a viewer cookie.
-        const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
-        const u = s && auth.activeUser(s.user_id);
-        if (u) {
-          const signed = signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3);
-          res.setHeader('Set-Cookie', viewerSetCookie(space, signed));
-          ok = true;
-          who = { kind: 'team' };
-          subject = s.id;
-        }
       }
       if (!ok) {
         const doc = isDocumentRequest(req) || (req.headers.accept || '').includes('text/html');

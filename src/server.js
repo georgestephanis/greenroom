@@ -8,7 +8,7 @@ import { openDb } from './db.js';
 import { CAS } from './cas.js';
 import { Store } from './store.js';
 import { People } from './people.js';
-import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, scopeFromForm, scopeString } from './auth.js';
+import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, parseCookies, scopeFromForm, scopeString } from './auth.js';
 import { OAuth } from './oauth.js';
 import { createMcp } from './mcp.js';
 import { applyDashboardHeaders, checkWrite, DASHBOARD_CSP, signFormError, formError } from './security.js';
@@ -87,13 +87,38 @@ export function createApp(overrides = {}) {
   };
   const flag = (v) => (Array.isArray(v) ? flag(v.at(-1)) : v === undefined ? undefined : v === true || v === '1' || v === 'true'); // last wins: an unchecked box falls back to its hidden 0
   // The dashboard form sends one s_{key} field per setting; JSON callers send `settings` directly.
+  const mapLines = (v) => Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/)));
+  const nestedLines = (v) => { // "table.column: value"; no prototypes, the keys are typed in
+    const map = Object.create(null);
+    for (const [key, value] of Object.entries(mapLines(v))) {
+      if (!value) throw httpErr(400, `"${key}" needs a value, as in "table.column: value"`);
+      const [a, ...b] = key.split('.');
+      (map[a] ??= Object.create(null))[b.join('.')] = value;
+    }
+    return map;
+  };
   const formSettings = (spec, body, current) => {
     const out = {};
     for (const [k, sp] of Object.entries(spec)) {
       const v = body[`s_${k}`];
       if (v === undefined) continue;
       out[k] = sp.type === 'number' ? Number(v) : sp.type === 'bool' ? flag(v)
-        : sp.type === 'map' ? Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/))) : v;
+        : sp.type === 'map' ? (sp.nested ? nestedLines(v) : mapLines(v)) : v;
+      // s_{k}.was is the text as drawn: only the lines edited since then change, so a page opened earlier
+      // can't undo what someone else has set meanwhile.
+      if (sp.nested && body[`s_${k}.was`] !== undefined) {
+        const was = nestedLines(body[`s_${k}.was`]), next = out[k];
+        const map = Object.assign(Object.create(null), current?.[k]);
+        for (const t of new Set([...Object.keys(was), ...Object.keys(next)])) {
+          const cols = Object.assign(Object.create(null), map[t]);
+          for (const c of Object.keys({ ...was[t], ...next[t] })) {
+            if (was[t]?.[c] === next[t]?.[c]) continue;
+            if (next[t]?.[c]) cols[c] = next[t][c]; else delete cols[c];
+          }
+          if (Object.keys(cols).length) map[t] = cols; else delete map[t];
+        }
+        out[k] = map;
+      }
     }
     // A map drawn as checkboxes: s_{k}.rows lists the rows shown, s_{k}.row.{key} the boxes ticked on each
     // (the marker is s_{k}.rows and every row field has .row., so a key with dots in it can't collide).
@@ -115,6 +140,17 @@ export function createApp(overrides = {}) {
   };
 
   const sessionCookie = (s) => `${SESSION_COOKIE}=${s.cookie}; Path=/; HttpOnly; Secure; SameSite=Strict; Expires=${new Date(s.expires).toUTCString()}`;
+  // One live session per browser. Someone else signing in ends the old one: its space cookies would otherwise
+  // keep naming the previous person. The same person again keeps it, so the pages they have open keep working,
+  // and keeps its expiry, so signing in never gives a copied cookie longer to live.
+  const signIn = (req, res, s) => {
+    const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE], old = auth.sessionFromCookie(cookie);
+    if (old && old.user_id === auth.sessionUser(s.id)?.id) {
+      auth.revokeSession(s.id);
+      s = { id: old.id, cookie, expires: old.expires_at };
+    } else if (old) auth.revokeSession(old.id);
+    res.setHeader('Set-Cookie', sessionCookie(s));
+  };
   const clearCookie = `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
 
   function slugSpace(cred, slug, perm) {
@@ -137,7 +173,7 @@ export function createApp(overrides = {}) {
       let u;
       try { u = await auth.createUser({ email: body.email, password: body.password, role: 'admin', name: body.name }); }
       catch (e) { db.prepare("DELETE FROM meta WHERE key = 'setup_claimed'").run(); throw e; }
-      res.setHeader('Set-Cookie', sessionCookie(auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip })));
+      signIn(req, res, auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip }));
       return { status: 201, body: { ok: true }, next: '/' };
     }
     if (a === 'login' && m === 'POST') {
@@ -147,7 +183,7 @@ export function createApp(overrides = {}) {
       try { s = await auth.login(body.email, body.password, { userAgent: req.headers['user-agent'], ip }); }
       catch (e) { if (e.lapsedUser) people.sendReconfirm(e.lapsedUser); throw e; }
       attempts.delete(key);
-      res.setHeader('Set-Cookie', sessionCookie(s));
+      signIn(req, res, s);
       return { status: 200, body: { ok: true }, next: safeNext(body._next) };
     }
     if (a === 'invites' && b === 'accept' && m === 'POST') {
@@ -158,7 +194,7 @@ export function createApp(overrides = {}) {
       let u;
       try { u = await auth.createUser({ email: body.email, password: body.password, role: inv.role, name: body.name }); }
       catch (e) { db.prepare('UPDATE invites SET used_at = NULL WHERE id = ?').run(inv.id); throw e; }
-      res.setHeader('Set-Cookie', sessionCookie(auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip })));
+      signIn(req, res, auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip }));
       return { status: 201, body: { ok: true }, next: '/' };
     }
 
@@ -170,7 +206,7 @@ export function createApp(overrides = {}) {
     }
     if (a === 'signup' && b === 'complete' && m === 'POST') {
       const u = await people.completeSignup({ token: body.token, name: body.name, password: body.password });
-      res.setHeader('Set-Cookie', sessionCookie(auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip })));
+      signIn(req, res, auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip }));
       return { status: 201, body: { ok: true }, next: '/' };
     }
     if (a === 'reset' && m === 'POST') {

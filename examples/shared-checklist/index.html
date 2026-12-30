@@ -24,6 +24,7 @@ const db = window.greenroom && window.greenroom.db;
 const list = document.getElementById('list'), err = document.getElementById('err');
 const show = (e) => { err.textContent = String(e.message || e); };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// updated_by is not sent: the server fills it in from who is signed in (the sqlite plugin's `stamp` setting).
 const stamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 async function load() {
   try {
@@ -34,7 +35,7 @@ async function load() {
       rows = rows.concat(page);
       if (page.length < 1000) break;
     }
-    list.innerHTML = rows.map((r) => `<li class="${r.done ? 'done' : ''}"><input type="checkbox" data-id="${r.id}" ${r.done ? 'checked' : ''}><span class="t">${esc(r.item)}</span><span class="m">${esc(r.updated_at)}</span></li>`).join('') || '<li>No items yet.</li>';
+    list.innerHTML = rows.map((r) => `<li class="${r.done ? 'done' : ''}"><input type="checkbox" data-id="${r.id}" ${r.done ? 'checked' : ''}><span class="t">${esc(r.item)}</span><span class="m">${esc([r.updated_by, r.updated_at].filter(Boolean).join(', '))}</span></li>`).join('') || '<li>No items yet.</li>';
     err.textContent = '';
   } catch (e) { list.innerHTML = ''; show(e); }
 }
