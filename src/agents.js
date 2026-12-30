@@ -27,7 +27,7 @@ Who can see a space:
 
 Plugins (where an admin has enabled them):
 - configure_plugin switches a plugin on for a space and changes its settings, for plugins that allow agents to. The sqlite plugin needs the db permission; letting pages add or change rows (insert, read+insert or read+write) also needs share, because anyone who can open the page can then do it. An insert-only table plus read-only views (counts, the latest few rows) suits forms whose answers stay private.
-- Pages reach the sqlite database with <script src="_gr/db.js"></script>, then window.greenroom.db.select/insert/update/delete(table, …). Each table is off to pages until its access is set.
+- Pages reach the sqlite database with <script src="_gr/db.js"></script>, then window.greenroom.db.select/insert/update/delete(table, …). Each table is off to pages until its access is set. To record who changed a row, set the plugin's stamp setting ({ table: { column: "name" or "id" } }): the server fills those columns in from the signed-in person.
 
 If a tool says this connection needs a permission or space it doesn't have, ask the person to approve the wider access when your client prompts them to sign in again, or to change it on ${origin}/access.`;
 }

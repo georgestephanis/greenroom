@@ -94,6 +94,14 @@ export function createApp(overrides = {}) {
       if (v === undefined) continue;
       out[k] = sp.type === 'number' ? Number(v) : sp.type === 'bool' ? flag(v)
         : sp.type === 'map' ? Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/))) : v;
+      if (sp.type === 'map' && sp.nested) { // lines are "table.column: value"; no prototypes, the keys are typed in
+        const map = Object.create(null);
+        for (const [key, value] of Object.entries(out[k])) {
+          const [a, ...b] = key.split('.');
+          (map[a] ??= Object.create(null))[b.join('.')] = value;
+        }
+        out[k] = map;
+      }
     }
     // A map drawn as checkboxes: s_{k}.rows lists the rows shown, s_{k}.row.{key} the boxes ticked on each
     // (the marker is s_{k}.rows and every row field has .row., so a key with dots in it can't collide).

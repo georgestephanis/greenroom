@@ -193,6 +193,7 @@ function pluginsCard(cred, space, rows) {
     if (sp.type === 'enum') return `<select name="${n}">${sp.values.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
     if (sp.type === 'bool') return `<select name="${n}"><option value="1"${v ? ' selected' : ''}>Yes</option><option value="0"${v ? '' : ' selected'}>No</option></select>`;
     if (sp.type === 'number') return `<input type="number" name="${n}" value="${esc(v)}" min="${sp.min ?? ''}" max="${sp.max ?? ''}">`;
+    if (sp.type === 'map' && sp.nested) return `<textarea name="${n}" rows="4" placeholder="table.column: ${esc(sp.values[0])}">${esc(Object.entries(v ?? {}).flatMap(([a, m]) => Object.entries(m).map(([b, c]) => `${a}.${b}: ${c}`)).join('\n'))}</textarea>`;
     if (sp.type === 'map') return `<textarea name="${n}" rows="4" placeholder="table: read">${esc(Object.entries(v ?? {}).map(([a, b]) => `${a}: ${b}`).join('\n'))}</textarea>`;
     return `<input name="${n}" value="${esc(v)}" maxlength="${sp.max ?? 200}">`;
   };

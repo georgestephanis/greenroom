@@ -18,6 +18,9 @@ const NAME = /^[a-z][a-z0-9-]{0,30}$/;
 const EVENTS = ['version.created', 'space.deleted'];
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
+const isMap = (v, ok) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 100
+  && Object.entries(v).every(([a, b]) => IDENT.test(a) && ok(b));
+
 /** Check a settings patch against a plugin's `spaceSettings` spec; unknown keys are an error. */
 export function cleanSettings(spec = {}, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw httpErr(400, 'settings must be an object');
@@ -30,9 +33,8 @@ export function cleanSettings(spec = {}, input) {
       string: () => typeof v === 'string' && v.length <= (s.max ?? 200),
       number: () => Number.isFinite(v) && v >= (s.min ?? -Infinity) && v <= (s.max ?? Infinity),
       enum: () => s.values.includes(v),
-      // map: identifier -> one of `values` (the sqlite per-table policy)
-      map: () => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 100
-        && Object.entries(v).every(([a, b]) => IDENT.test(a) && s.values.includes(b)),
+      // map: identifier -> one of `values` (the sqlite per-table policy); `nested` adds a level (table -> column -> value)
+      map: () => isMap(v, (b) => (s.nested ? isMap(b, (c) => s.values.includes(c)) : s.values.includes(b))),
     }[s.type];
     if (!ok?.()) throw httpErr(400, `Invalid value for setting "${k}"`);
     out[k] = v;

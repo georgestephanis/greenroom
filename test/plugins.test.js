@@ -373,6 +373,63 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   assert.equal(await tables(ttFresh), 401, 'a refreshed token dies with the session too');
 });
 
+test('sqlite: stamped columns record the signed-in person, and a page cannot write them itself', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['db', 'share', 'read']);
+  const dbOnly = await token(admin, ['db', 'read']);
+  const set = (tk, settings) => mcp(t, tk, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings });
+  const rows = async () => sc(await mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT done, by, by_id FROM tasks ORDER BY id' })).rows;
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE tasks (id INTEGER PRIMARY KEY, done INT, by TEXT, by_id TEXT)' });
+  // the table name matches in any case, as in SQLite, so a slip can't leave the column open
+  assert.ok(!(await set(tok, { tables: { tasks: 'read+write' }, stamp: { Tasks: { by: 'name', by_id: 'id' } } })).body.result.isError);
+  const me = t.db.prepare('SELECT id FROM users').get().id;
+  const where = [{ col: 'id', op: '=', value: 1 }];
+
+  const dt = await docToken(admin);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 0 } })).status, 200);
+  assert.deepEqual(await rows(), [{ done: 0, by: 'Ada', by_id: me }]);
+  for (const op of ['insert', 'update']) {
+    const r = await api(t, dt, { op, table: 'tasks', values: { done: 1, by: 'Mallory' }, where });
+    assert.equal(r.status, 400, op);
+    assert.match((await r.json()).error, /by is filled in by the server/);
+  }
+
+  // a share-link viewer can write, and overwrites the stamp with "no account"
+  const c = client(t.base), u = new URL((await link(admin, 'Acme')).url);
+  await c.fetch(u.pathname + u.search, { headers: DOC });
+  assert.equal((await api(t, await docToken(c), { op: 'update', table: 'tasks', values: { done: 1 }, where })).status, 200);
+  assert.deepEqual(await rows(), [{ done: 1, by: null, by_id: null }]);
+  // a member with no display name never shows as their email
+  t.db.prepare('UPDATE users SET display_name = NULL').run();
+  assert.equal((await api(t, await docToken(admin), { op: 'update', table: 'tasks', values: { done: 2 }, where })).status, 200);
+  assert.deepEqual(await rows(), [{ done: 2, by: 'Team member', by_id: me }]);
+  // on a public space everyone is anonymous, a member's older token included
+  await admin.post('/api/spaces/demo', { privacy: 'public' }, 'PATCH');
+  for (const pt of [await docToken(client(t.base)), dt]) {
+    assert.equal((await api(t, pt, { op: 'insert', table: 'tasks', values: { done: 3 } })).status, 200);
+    assert.deepEqual((await rows()).at(-1), { done: 3, by: null, by_id: null });
+  }
+
+  // changing a stamp needs share; a missing column is refused with its name, not written around
+  assert.equal((await set(dbOnly, { stamp: { Tasks: 'off' } })).status, 403);
+  assert.ok((await set(tok, { stamp: { Tasks: { by: 'email' } } })).body.result.isError);
+  await set(tok, { stamp: { Tasks: { nope: 'name' } } });
+  const bad = await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 4 } });
+  assert.equal(bad.status, 409);
+  assert.match((await bad.json()).error, /"nope".*"tasks"/);
+
+  // the dashboard shows it as table.column lines and saves it back
+  assert.match(await (await admin.fetch('/spaces/demo')).text(), /<textarea name="s_stamp"[^>]*>Tasks\.nope: name</);
+  const save = (s_stamp) => admin.post('/api/spaces/demo/plugins/sqlite', { enabled: '1', s_stamp }, 'PUT').then((r) => r.status);
+  assert.equal(await save('tasks.by: name\ntasks.by_id: id\n'), 200);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').stamp, { tasks: { by: 'name', by_id: 'id' } });
+  assert.equal(await save('tasks: name'), 400);
+  await save('__proto__.polluted: name');
+  assert.equal({}.polluted, undefined);
+  assert.equal(await save(''), 200);
+  assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').stamp, {});
+});
+
 test('sqlite: raw SQL over MCP needs the db scope, stays in this space file, and is guarded', async (x) => {
   const { t, admin } = await world(x);
   const rw = await token(admin, ['publish', 'db', 'read']);

@@ -92,9 +92,16 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     return send(res, 303, '', { 'Set-Cookie': viewerSetCookie(space, signed), Location: clean, 'Cache-Control': 'no-store' });
   }
 
-  // Is this viewer ({ kind, subject }) allowed into the non-public space right now? Reads the session or link row.
-  const liveViewer = (space, v) => (v?.kind === 'team' && !!auth.sessionUser(v.subject))
-    || (v?.kind === 'link' && store.linkLive(space, store.link(space, v.subject)));
+  // Who is this viewer ({ kind, subject }), if allowed into the non-public space right now, else null. Reads the
+  // session or link row. The result is what plugins get: never the session id, the link id or an email.
+  const liveViewer = (space, v) => {
+    if (v?.kind === 'team') {
+      const u = auth.sessionUser(v.subject);
+      return u && { kind: 'team', id: u.id, name: u.display_name || 'Team member' };
+    }
+    const g = v?.kind === 'link' && store.link(space, v.subject);
+    return g && store.linkLive(space, g) ? { kind: 'link', label: g.name } : null;
+  };
 
   // A plugin route under /_gr/. Core has already set the sandbox headers; here it checks the credential
   // (a per-document token, rule 7), runs the handler, and filters what comes back (rules 2 and 5).
@@ -112,12 +119,13 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     }
     const m = req.method === 'HEAD' ? 'GET' : req.method;
     if (!route.methods.includes(m)) return send(res, 405, 'Method not allowed', { Allow: route.methods.join(', ') });
-    let fresh = '';
+    let fresh = '', viewer;
     if (token) {
       // The token says who the document was served to; that viewer must still be allowed in right now
       // (a revoked link, a privacy change or a signed-out member ends access before the token expires).
       const v = verifyDocToken(config.secret, space, req.headers['x-gr-doc-token']);
-      if (!v || !(space.privacy === 'public' || liveViewer(space, v))) {
+      viewer = v && (space.privacy === 'public' ? { kind: 'public' } : liveViewer(space, v));
+      if (!viewer) {
         const sent = req.headers['x-gr-doc-token'];
         const code = v ? 'access_ended' : docTokenProblem(config.secret, space, sent) === 'expired' ? 'token_expired' : 'token_invalid';
         return send(res, 401, JSON.stringify({ error: DOC_TOKEN_ERRORS[code], code }), { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -135,7 +143,7 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     }
     let r;
     try {
-      r = await plugins.callRoute(space, route, { req: { method: m, query: Object.fromEntries(url.searchParams) }, body });
+      r = await plugins.callRoute(space, route, { req: { method: m, query: Object.fromEntries(url.searchParams) }, body, viewer });
     } catch (e) {
       r = { status: e.status || 500, json: { error: e.status ? e.message : 'Plugin error' } };
       if (!e.status) console.error(`plugin ${route.plugin}:`, e.message);
