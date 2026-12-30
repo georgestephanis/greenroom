@@ -8,7 +8,7 @@ import { openDb } from './db.js';
 import { CAS } from './cas.js';
 import { Store } from './store.js';
 import { People } from './people.js';
-import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, scopeFromForm, scopeString } from './auth.js';
+import { Auth, httpErr, can, requireSession, requireAdmin, SESSION_COOKIE, parseCookies, scopeFromForm, scopeString } from './auth.js';
 import { OAuth } from './oauth.js';
 import { createMcp } from './mcp.js';
 import { applyDashboardHeaders, checkWrite, DASHBOARD_CSP, signFormError, formError } from './security.js';
@@ -91,6 +91,7 @@ export function createApp(overrides = {}) {
   const nestedLines = (v) => { // "table.column: value"; no prototypes, the keys are typed in
     const map = Object.create(null);
     for (const [key, value] of Object.entries(mapLines(v))) {
+      if (!value) throw httpErr(400, `"${key}" needs a value, as in "table.column: value"`);
       const [a, ...b] = key.split('.');
       (map[a] ??= Object.create(null))[b.join('.')] = value;
     }
@@ -135,6 +136,13 @@ export function createApp(overrides = {}) {
   };
 
   const sessionCookie = (s) => `${SESSION_COOKIE}=${s.cookie}; Path=/; HttpOnly; Secure; SameSite=Strict; Expires=${new Date(s.expires).toUTCString()}`;
+  // The new session replaces this browser's old one, so end that: its space cookies would otherwise keep
+  // naming whoever was signed in before.
+  const signIn = (req, res, s) => {
+    const old = auth.sessionFromCookie(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+    if (old) auth.revokeSession(old.id);
+    res.setHeader('Set-Cookie', sessionCookie(s));
+  };
   const clearCookie = `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
 
   function slugSpace(cred, slug, perm) {
@@ -157,7 +165,7 @@ export function createApp(overrides = {}) {
       let u;
       try { u = await auth.createUser({ email: body.email, password: body.password, role: 'admin', name: body.name }); }
       catch (e) { db.prepare("DELETE FROM meta WHERE key = 'setup_claimed'").run(); throw e; }
-      res.setHeader('Set-Cookie', sessionCookie(auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip })));
+      signIn(req, res, auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip }));
       return { status: 201, body: { ok: true }, next: '/' };
     }
     if (a === 'login' && m === 'POST') {
@@ -167,7 +175,7 @@ export function createApp(overrides = {}) {
       try { s = await auth.login(body.email, body.password, { userAgent: req.headers['user-agent'], ip }); }
       catch (e) { if (e.lapsedUser) people.sendReconfirm(e.lapsedUser); throw e; }
       attempts.delete(key);
-      res.setHeader('Set-Cookie', sessionCookie(s));
+      signIn(req, res, s);
       return { status: 200, body: { ok: true }, next: safeNext(body._next) };
     }
     if (a === 'invites' && b === 'accept' && m === 'POST') {
@@ -178,7 +186,7 @@ export function createApp(overrides = {}) {
       let u;
       try { u = await auth.createUser({ email: body.email, password: body.password, role: inv.role, name: body.name }); }
       catch (e) { db.prepare('UPDATE invites SET used_at = NULL WHERE id = ?').run(inv.id); throw e; }
-      res.setHeader('Set-Cookie', sessionCookie(auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip })));
+      signIn(req, res, auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip }));
       return { status: 201, body: { ok: true }, next: '/' };
     }
 
@@ -190,7 +198,7 @@ export function createApp(overrides = {}) {
     }
     if (a === 'signup' && b === 'complete' && m === 'POST') {
       const u = await people.completeSignup({ token: body.token, name: body.name, password: body.password });
-      res.setHeader('Set-Cookie', sessionCookie(auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip })));
+      signIn(req, res, auth.createSession(u.id, { userAgent: req.headers['user-agent'], ip }));
       return { status: 201, body: { ok: true }, next: '/' };
     }
     if (a === 'reset' && m === 'POST') {

@@ -425,6 +425,7 @@ test('sqlite: stamped columns record the signed-in person, and a page cannot wri
   assert.equal(await save('tasks.by: name\ntasks.by_id: id\n'), 200);
   assert.deepEqual(t.plugins.settings(t.store.space('demo'), 'sqlite').stamp, { tasks: { by: 'name', by_id: 'id' } });
   assert.equal(await save('tasks: name'), 400);
+  assert.equal(await save('tasks.by: name\ntasks.by_id', 'tasks.by: name'), 400, 'an unfinished line is refused, not dropped');
 
   // a form drawn before the stamp was set doesn't undo it, and an edit changes only the tables edited
   assert.match(await (await admin.fetch('/spaces/demo')).text(), /name="s_stamp\.was" value="tasks\.by: name\ntasks\.by_id: id"/);
@@ -469,6 +470,25 @@ test('sqlite: a member who opens a share link is still stamped as themselves', a
   assert.equal(uses(), n);
   await add(await docToken(admin));
   assert.equal(await last(), 'Ada');
+});
+
+test('sqlite: signing in as someone else on the same browser stamps the new person', async (x) => {
+  const { t, admin } = await world(x);
+  const tok = await token(admin, ['db', 'share', 'read']);
+  await mcp(t, tok, 'db_exec', { slug: 'demo', sql: 'CREATE TABLE tasks (id INTEGER PRIMARY KEY, by TEXT, n INT)' });
+  await mcp(t, tok, 'configure_plugin', { slug: 'demo', plugin: 'sqlite', settings: { tables: { tasks: 'read+write' }, stamp: { tasks: { by: 'name' } } } });
+  const insert = (dt) => api(t, dt, { op: 'insert', table: 'tasks', values: { n: 1 } });
+  const last = () => mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT by FROM tasks ORDER BY id DESC LIMIT 1' }).then((r) => sc(r).rows[0].by);
+  const adas = await docToken(admin); // leaves Ada's viewer cookie in this browser
+  assert.equal((await insert(adas)).status, 200);
+  assert.equal(await last(), 'Ada');
+  const { invite } = await (await admin.post('/api/invites', { role: 'member' })).json();
+  assert.equal((await admin.post('/api/invites/accept', { token: invite.split('/').pop(), name: 'Bob', email: 'bob@example.com', password: 'bob password 123' })).status, 201);
+  assert.equal((await insert(adas)).status, 401, "Ada's session ended when Bob's replaced it");
+  // even with that session live, the dashboard cookie decides
+  t.db.prepare('UPDATE sessions SET revoked_at = NULL').run();
+  assert.equal((await insert(await docToken(admin))).status, 200);
+  assert.equal(await last(), 'Bob');
 });
 
 test('sqlite: raw SQL over MCP needs the db scope, stays in this space file, and is guarded', async (x) => {

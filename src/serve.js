@@ -189,21 +189,17 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     if (space.privacy !== 'public') {
       const viewer = viewerFor(space, cookies);
       let ok = false, deadLink = false;
-      // Bound to the dashboard session that minted it: logout or a removed member ends access.
-      if (viewer && viewer.kind === 'team') ok = !!auth.sessionUser(viewer.subject) && !!(who = { kind: 'team' }) && !!(subject = viewer.subject);
-      if (!ok) {
-        // The Strict dashboard cookie only arrives on same-site navigations; use it to mint a viewer cookie.
-        // Before the link check, so a member who once opened a share link is still themselves.
-        const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
-        const u = s && auth.activeUser(s.user_id);
-        if (u) {
-          const signed = signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3);
-          res.setHeader('Set-Cookie', viewerSetCookie(space, signed));
-          ok = true;
-          who = { kind: 'team' };
-          subject = s.id;
-        }
+      // The Strict dashboard cookie only arrives on same-site navigations. When it does, it says who this is,
+      // whoever the viewer cookie names (a share link, or someone signed in here before); mint one to match.
+      const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
+      if (s && auth.activeUser(s.user_id)) {
+        if (viewer?.kind !== 'team' || viewer.subject !== s.id) res.setHeader('Set-Cookie', viewerSetCookie(space, signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3)));
+        ok = true;
+        who = { kind: 'team' };
+        subject = s.id;
       }
+      // Bound to the dashboard session that minted it: logout or a removed member ends access.
+      if (!ok && viewer?.kind === 'team') ok = !!auth.sessionUser(viewer.subject) && !!(who = { kind: 'team' }) && !!(subject = viewer.subject);
       // Bound to the link: the row is read on every request, so revoke, expiry and privacy changes are immediate.
       if (!ok && viewer && viewer.kind === 'link') {
         const g = store.link(space, viewer.subject);
