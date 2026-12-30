@@ -471,10 +471,11 @@ test('sqlite: a member who opens a share link is still stamped as themselves', a
   assert.equal(await last(), 'Ada');
   // already in as a member: the link neither replaces that nor spends a use
   await docToken(admin);
-  const n = uses();
+  const n = uses(), session = [...admin.jar].find(([k]) => !k.startsWith('grv_'));
+  admin.jar.delete(session[0]); // as from another site: only the space's own cookie is sent
   const again = await admin.fetch(u.pathname + u.search, { headers: DOC });
   assert.equal(again.status, 303);
-  assert.equal(again.headers.get('set-cookie'), null);
+  assert.match(again.headers.get('set-cookie'), /^grv_/, 'and their cookie is renewed');
   assert.equal(uses(), n);
   await add(await docToken(admin));
   assert.equal(await last(), 'Ada');

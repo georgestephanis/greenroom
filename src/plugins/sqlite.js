@@ -234,6 +234,8 @@ export default definePlugin({
   // insert into) also takes `share`. Judged on the space's state before and after, so switching the plugin
   // back on over access a person had granted counts as granting it again. Any change to `stamp` takes `share`
   // too: adding one shows members' names to whoever reads the table, removing one lets pages forge them.
+  // Opening an already stamped table for reading stays `db`, like any other table: names in it are data, and
+  // `db` could copy them to a new table anyway.
   agent: {
     perm: 'db',
     needs: ({ before, after }) => {

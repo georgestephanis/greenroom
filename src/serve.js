@@ -63,7 +63,12 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     if (!store.linkLive(space, g)) return gone();
     const v = viewerFor(space, cookies);
     const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
-    if ((v?.kind === 'link' && v.subject === g.id) || (v?.kind === 'team' && liveViewer(space, v)) || (s && auth.activeUser(s.user_id))) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
+    const sid = s && auth.activeUser(s.user_id) ? s.id : v?.kind === 'team' && liveViewer(space, v) ? v.subject : null;
+    // Already in: don't spend another use. A member gets a fresh cookie, as theirs may be about to run out and
+    // pages in the sandbox can't renew it.
+    if (sid || (v?.kind === 'link' && v.subject === g.id)) {
+      return send(res, 303, '', { ...(sid && { 'Set-Cookie': viewerSetCookie(space, signViewer(config.secret, space, sid, config.viewerMinutes * 60e3)) }), Location: clean, 'Cache-Control': 'no-store' });
+    }
     if (g.max_uses != null && g.uses_count >= g.max_uses) return gone();
     // Link previews (Slack, Outlook Safe Links) fetch with GET or HEAD. HEAD never spends; a link with a
     // password or max uses spends only from a POST, so an unfurler can't burn a one-use link.
