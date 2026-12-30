@@ -137,13 +137,13 @@ export function createApp(overrides = {}) {
 
   const sessionCookie = (s) => `${SESSION_COOKIE}=${s.cookie}; Path=/; HttpOnly; Secure; SameSite=Strict; Expires=${new Date(s.expires).toUTCString()}`;
   // One live session per browser. Someone else signing in ends the old one: its space cookies would otherwise
-  // keep naming the previous person. The same person again extends it, so the pages they have open keep working.
+  // keep naming the previous person. The same person again keeps it, so the pages they have open keep working,
+  // and keeps its expiry, so signing in never gives a copied cookie longer to live.
   const signIn = (req, res, s) => {
     const cookie = parseCookies(req.headers.cookie)[SESSION_COOKIE], old = auth.sessionFromCookie(cookie);
     if (old && old.user_id === auth.sessionUser(s.id)?.id) {
-      db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(s.expires, old.id);
       auth.revokeSession(s.id);
-      s = { ...s, id: old.id, cookie };
+      s = { id: old.id, cookie, expires: old.expires_at };
     } else if (old) auth.revokeSession(old.id);
     res.setHeader('Set-Cookie', sessionCookie(s));
   };

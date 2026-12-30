@@ -491,9 +491,12 @@ test('sqlite: signing in as someone else on the same browser stamps the new pers
   assert.equal((await insert(adas)).status, 200);
   assert.equal(await last(), 'Ada');
   const { invite } = await (await admin.post('/api/invites', { role: 'member' })).json();
-  // Ada signing in again keeps the pages she has open working
+  // Ada signing in again keeps the pages she has open working, without a longer session
+  const live = () => t.db.prepare('SELECT id, expires_at FROM sessions WHERE revoked_at IS NULL').all();
+  const before = live();
   assert.equal((await admin.post('/api/login', { email: 'ada@example.com', password: 'correct horse battery' })).status, 200);
   assert.equal((await insert(adas)).status, 200);
+  assert.deepEqual(live(), before);
   assert.equal((await admin.json('/api/invites/accept', { token: invite.split('/').pop(), name: 'Bob', email: 'bob@example.com', password: 'bob password 123' }, 'POST', { 'x-csrf-token': admin.csrf })).status, 201);
   assert.equal((await insert(adas)).status, 401, "Ada's session ended when Bob's replaced it");
   // even with that session live, the dashboard cookie decides
