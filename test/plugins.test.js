@@ -357,6 +357,7 @@ test('sqlite: the doc token is bound to the viewer, re-checked on every call', a
   await c2.fetch(new URL(l2.url).pathname + new URL(l2.url).search, { headers: DOC });
   const lt2 = await docToken(c2);
   assert.equal(await tables(lt2), 200);
+  assert.equal((await c2.fetch('/s/demo/_gr/db.js')).status, 200, 'link viewer');
   await admin.post('/api/spaces/demo', { privacy: 'team' }, 'PATCH');
   assert.equal(await tables(lt2), 401, 'team-only now');
 
@@ -438,6 +439,10 @@ test('sqlite: stamped columns record the signed-in person, and a page cannot wri
 
   // one table, one rule, however it is spelled
   assert.equal(await save('tasks.by: name\nTasks.by: id'), 400);
+  assert.equal(await save('tasks.by: name\ntasks.BY: id'), 400);
+  await set(tok, { stamp: { TASKS: { BY: 'id' } } });
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { by: 'Mallory' } })).status, 400);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 5 } })).status, 200, 'columns match in any case too');
   await set(tok, { stamp: { TASKS: { by: 'id' } } });
   assert.deepEqual(stamp(), { TASKS: { by: 'id' } });
   assert.deepEqual(sc(await mcp(t, tok, 'db_schema', { slug: 'demo' })).tables.find((r) => r.name === 'tasks').stamp, { by: 'id' });
@@ -457,28 +462,27 @@ test('sqlite: a member who opens a share link is still stamped as themselves', a
   const u = new URL((await link(admin, 'Acme')).url);
   const last = async () => sc(await mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT by FROM tasks ORDER BY id DESC LIMIT 1' })).rows[0].by;
   const add = async (dt) => assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { n: 1 } })).status, 200);
-  const uses = () => t.db.prepare('SELECT uses_count n FROM grants').get().n;
-  // signed in but never in this space: the link is not needed, so no use is spent
-  assert.equal((await admin.fetch(u.pathname + u.search, { headers: DOC })).status, 303);
-  assert.equal(uses(), 0);
-  // link first (the dashboard cookie not sent), dashboard after: the link cookie gives way to the session
-  const c = client(t.base);
+  // link first (the dashboard cookie not sent), dashboard after: the member comes first
+  const c = client(t.base), jar = (re) => [...c.jar].filter(([k]) => re.test(k));
   await c.fetch(u.pathname + u.search, { headers: DOC });
   await add(await docToken(c));
   assert.equal(await last(), null);
-  for (const [k, v] of admin.jar) if (!c.jar.has(k)) c.jar.set(k, v);
+  const linkCookie = jar(/^grv_/);
+  for (const [k, v] of admin.jar) if (!/^grv_/.test(k)) c.jar.set(k, v);
   await add(await docToken(c));
   assert.equal(await last(), 'Ada');
-  // already in as a member: the link neither replaces that nor spends a use
-  await docToken(admin);
-  const n = uses(), session = [...admin.jar].find(([k]) => !k.startsWith('grv_'));
-  admin.jar.delete(session[0]); // as from another site: only the space's own cookie is sent
-  const again = await admin.fetch(u.pathname + u.search, { headers: DOC });
-  assert.equal(again.status, 303);
-  assert.match(again.headers.get('set-cookie'), /^grv_/, 'and their cookie is renewed');
-  assert.equal(uses(), n);
-  await add(await docToken(admin));
+  // the member cookie alone, as from the sandbox, still names them, and following the link again doesn't change that
+  for (const [k] of admin.jar) if (!/^grv_/.test(k)) c.jar.delete(k);
+  const memberOnly = jar(/_t$/).map(([k, v]) => `${k}=${v}`).join();
+  assert.equal((await fetch(t.base + '/s/demo/_gr/db.js', { headers: { cookie: memberOnly } })).status, 200);
+  await c.fetch(u.pathname + u.search, { headers: DOC });
+  await add(await docToken(c));
   assert.equal(await last(), 'Ada');
+  // when it runs out, the link they opened still lets them in
+  for (const [k] of jar(/_t$/)) c.jar.delete(k);
+  assert.deepEqual(jar(/^grv_/), linkCookie);
+  await add(await docToken(c));
+  assert.equal(await last(), null);
 });
 
 test('sqlite: signing in as someone else on the same browser stamps the new person', async (x) => {

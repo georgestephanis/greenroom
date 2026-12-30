@@ -108,10 +108,11 @@ function values(cols, v) {
 // Columns the server fills in on every page insert and update, from who the viewer is, so a page can't write
 // someone else's name. Viewers without an account (share links, public spaces) are stamped NULL.
 function stamps(stamp, table, cols, viewer, sent) {
-  // Any case: SQLite ignores it, and a mismatch must not quietly leave the column open to pages.
-  const want = Object.entries(stamp ?? {}).filter(([t]) => t.toLowerCase() === table.toLowerCase()).flatMap(([, m]) => Object.entries(m));
-  for (const [c] of want) {
-    if (!cols.includes(c)) throw httpErr(409, `The stamp setting names the column "${c}", which the table "${table}" does not have`);
+  // Any case, for tables and columns: SQLite ignores it, and a mismatch must not quietly leave a column open to pages.
+  const want = Object.entries(stamp ?? {}).filter(([t]) => t.toLowerCase() === table.toLowerCase()).flatMap(([, m]) => Object.entries(m))
+    .map(([c, field]) => [cols.find((x) => x.toLowerCase() === c.toLowerCase()), field, c]);
+  for (const [c, , named] of want) {
+    if (!c) throw httpErr(409, `The stamp setting names the column "${named}", which the table "${table}" does not have`);
     if (sent.includes(c)) throw httpErr(400, `${c} is filled in by the server; leave it out`);
   }
   return { keys: want.map(([c]) => c), args: want.map(([, field]) => (viewer?.kind === 'team' ? viewer[field] : null)) };

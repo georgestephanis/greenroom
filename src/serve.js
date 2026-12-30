@@ -52,7 +52,11 @@ function crossSite(req) {
 }
 
 export function createSpaceHandler({ store, auth, config, clientIp, throttle, plugins }) {
-  const viewerFor = (space, cookies) => verifyViewer(config.secret, space, cookies[viewerCookieName(space)]);
+  // The session id ('team') or link id ('link') in this space's cookie of that kind, else null.
+  const viewerFor = (space, cookies, kind) => {
+    const v = verifyViewer(config.secret, space, cookies[viewerCookieName(space, kind)]);
+    return v?.kind === kind ? v.subject : null;
+  };
 
   // A visit with ?key=: check the link, maybe the password, spend one use, set the space+link-bound
   // cookie, then redirect to the URL without the key.
@@ -61,14 +65,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     const gone = () => send(res, 410, page(brand, 'This link is no longer active', 'It may have expired or been switched off. Ask whoever sent it for a new one.'), HTML);
     let g = store.linkByKey(space, url.searchParams.get('key'));
     if (!store.linkLive(space, g)) return gone();
-    const v = viewerFor(space, cookies);
-    const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
-    const sid = s && auth.activeUser(s.user_id) ? s.id : v?.kind === 'team' && liveViewer(space, v) ? v.subject : null;
-    // Already in: don't spend another use. A member gets a fresh cookie, as theirs may be about to run out and
-    // pages in the sandbox can't renew it.
-    if (sid || (v?.kind === 'link' && v.subject === g.id)) {
-      return send(res, 303, '', { ...(sid && { 'Set-Cookie': viewerSetCookie(space, signViewer(config.secret, space, sid, config.viewerMinutes * 60e3)) }), Location: clean, 'Cache-Control': 'no-store' });
-    }
+    const v = viewerFor(space, cookies, 'link');
+    if (v === g.id) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
     if (g.max_uses != null && g.uses_count >= g.max_uses) return gone();
     // Link previews (Slack, Outlook Safe Links) fetch with GET or HEAD. HEAD never spends; a link with a
     // password or max uses spends only from a POST, so an unfurler can't burn a one-use link.
@@ -139,7 +137,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
       fresh = renewDocToken(config.secret, space, v); // sliding, up to a cap from when the page was served
     } else if (space.privacy !== 'public') {
       const cookies = parseCookies(req.headers.cookie), s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
-      if (!liveViewer(space, viewerFor(space, cookies)) && !(s && auth.activeUser(s.user_id))) return send(res, 401, 'Sign in required', { 'Cache-Control': 'no-store' });
+      const live = ['team', 'link'].some((kind) => liveViewer(space, { kind, subject: viewerFor(space, cookies, kind) }));
+      if (!live && !(s && auth.activeUser(s.user_id))) return send(res, 401, 'Sign in required', { 'Cache-Control': 'no-store' });
     }
     let body;
     if (m !== 'GET') {
@@ -193,23 +192,27 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     let viewedLink = null, who = { kind: 'public' }, subject = ''; // `who` is what plugins may know about the viewer; `subject` goes only into the doc token
     if (keyed) return linkEntry(req, res, url, space, cookies, brand);
     if (space.privacy !== 'public') {
-      const viewer = viewerFor(space, cookies);
+      const member = viewerFor(space, cookies, 'team'), linkId = viewerFor(space, cookies, 'link');
+      const g = linkId && store.link(space, linkId), linkOk = !!g && store.linkLive(space, g);
       let ok = false, deadLink = false;
       // The Strict dashboard cookie only arrives on same-site navigations. When it does, it says who this is,
-      // whoever the viewer cookie names (a share link, or someone signed in here before); mint one to match.
+      // whoever the member cookie names (someone may have signed in here before); mint one to match. A live link
+      // cookie stays, as the way in once the member cookie runs out; a dead one goes.
       const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
       if (s && auth.activeUser(s.user_id)) {
-        if (viewer?.kind !== 'team' || viewer.subject !== s.id) res.setHeader('Set-Cookie', viewerSetCookie(space, signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3)));
+        if (member !== s.id) {
+          res.setHeader('Set-Cookie', [viewerSetCookie(space, signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3)),
+            ...(linkId && !linkOk ? [viewerSetCookie(space, { value: '', exp: 0, kind: 'link' })] : [])]);
+        }
         ok = true;
         who = { kind: 'team' };
         subject = s.id;
       }
       // Bound to the dashboard session that minted it: logout or a removed member ends access.
-      if (!ok && viewer?.kind === 'team') ok = !!auth.sessionUser(viewer.subject) && !!(who = { kind: 'team' }) && !!(subject = viewer.subject);
+      if (!ok && member && auth.sessionUser(member)) { ok = true; who = { kind: 'team' }; subject = member; }
       // Bound to the link: the row is read on every request, so revoke, expiry and privacy changes are immediate.
-      if (!ok && viewer && viewer.kind === 'link') {
-        const g = store.link(space, viewer.subject);
-        ok = store.linkLive(space, g);
+      if (!ok && linkId) {
+        ok = linkOk;
         deadLink = !ok;
         if (ok) { viewedLink = g; who = { kind: 'link', label: g.name }; subject = g.id; }
       }

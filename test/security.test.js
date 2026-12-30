@@ -202,7 +202,7 @@ test('rule 6: a viewer cookie for space A is rejected on space B over HTTP', asy
   const value = vc.split(';')[0].split('=')[1];
   const bId = t.db.prepare("SELECT id FROM spaces WHERE slug = 'b'").get().id;
   const thief = client(t.base);
-  thief.jar.set(`grv_${bId.slice(4, 12)}`, value);
+  thief.jar.set(`grv_${bId.slice(4, 12)}_t`, value);
   assert.equal((await thief.fetch('/s/b/')).status, 401);
 });
 

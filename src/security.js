@@ -70,12 +70,13 @@ export function rewriteSetCookie(values, space) {
 }
 
 // Rule 6: viewer cookies are bound to ONE space id by HMAC. Path is a convenience, not the boundary.
-export const viewerCookieName = (space) => `grv_${space.id.slice(4, 12)}`;
+// Members and links have a cookie each: a member's is short-lived and a link's is not, so neither may replace the other.
+export const viewerCookieName = (space, kind) => `grv_${space.id.slice(4, 12)}${kind === 'team' ? '_t' : ''}`;
 
 export function signViewer(secret, space, subject, ttlMs, kind = 'team') {
   const exp = Date.now() + ttlMs;
   const body = `${space.id}.${kind}.${subject}.${exp}`;
-  return { value: `${body}.${hmac(secret, `viewer:${body}`)}`, exp };
+  return { value: `${body}.${hmac(secret, `viewer:${body}`)}`, exp, kind };
 }
 /** Returns { kind, subject } when the cookie is valid for exactly this space, else null. */
 export function verifyViewer(secret, space, value) {
@@ -89,7 +90,7 @@ export function verifyViewer(secret, space, value) {
 }
 export function viewerSetCookie(space, signed) {
   const maxAge = Math.max(0, Math.floor((signed.exp - Date.now()) / 1000));
-  return `${viewerCookieName(space)}=${signed.value}; Path=/s/${space.slug}/; HttpOnly; Secure; SameSite=None; Max-Age=${maxAge}`;
+  return `${viewerCookieName(space, signed.kind)}=${signed.value}; Path=/s/${space.slug}/; HttpOnly; Secure; SameSite=None; Max-Age=${maxAge}`;
 }
 
 // Rule 7: per-document token for data-API writes. Bound to one space and to the viewer the document was
