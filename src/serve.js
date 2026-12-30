@@ -62,7 +62,8 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     let g = store.linkByKey(space, url.searchParams.get('key'));
     if (!store.linkLive(space, g)) return gone();
     const v = viewerFor(space, cookies);
-    if ((v?.kind === 'link' && v.subject === g.id) || (v?.kind === 'team' && liveViewer(space, v))) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
+    const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
+    if ((v?.kind === 'link' && v.subject === g.id) || (v?.kind === 'team' && liveViewer(space, v)) || (s && auth.activeUser(s.user_id))) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
     if (g.max_uses != null && g.uses_count >= g.max_uses) return gone();
     // Link previews (Slack, Outlook Safe Links) fetch with GET or HEAD. HEAD never spends; a link with a
     // password or max uses spends only from a POST, so an unfurler can't burn a one-use link.

@@ -457,12 +457,20 @@ test('sqlite: a member who opens a share link is still stamped as themselves', a
   const u = new URL((await link(admin, 'Acme')).url);
   const last = async () => sc(await mcp(t, tok, 'db_query', { slug: 'demo', sql: 'SELECT by FROM tasks ORDER BY id DESC LIMIT 1' })).rows[0].by;
   const add = async (dt) => assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { n: 1 } })).status, 200);
-  // link first, dashboard after: the link cookie gives way to the session
+  const uses = () => t.db.prepare('SELECT uses_count n FROM grants').get().n;
+  // signed in but never in this space: the link is not needed, so no use is spent
   assert.equal((await admin.fetch(u.pathname + u.search, { headers: DOC })).status, 303);
-  await add(await docToken(admin));
+  assert.equal(uses(), 0);
+  // link first (the dashboard cookie not sent), dashboard after: the link cookie gives way to the session
+  const c = client(t.base);
+  await c.fetch(u.pathname + u.search, { headers: DOC });
+  await add(await docToken(c));
+  assert.equal(await last(), null);
+  for (const [k, v] of admin.jar) if (!c.jar.has(k)) c.jar.set(k, v);
+  await add(await docToken(c));
   assert.equal(await last(), 'Ada');
   // already in as a member: the link neither replaces that nor spends a use
-  const uses = () => t.db.prepare('SELECT uses_count n FROM grants').get().n;
+  await docToken(admin);
   const n = uses();
   const again = await admin.fetch(u.pathname + u.search, { headers: DOC });
   assert.equal(again.status, 303);
@@ -483,7 +491,10 @@ test('sqlite: signing in as someone else on the same browser stamps the new pers
   assert.equal((await insert(adas)).status, 200);
   assert.equal(await last(), 'Ada');
   const { invite } = await (await admin.post('/api/invites', { role: 'member' })).json();
-  assert.equal((await admin.post('/api/invites/accept', { token: invite.split('/').pop(), name: 'Bob', email: 'bob@example.com', password: 'bob password 123' })).status, 201);
+  // Ada signing in again keeps the pages she has open working
+  assert.equal((await admin.post('/api/login', { email: 'ada@example.com', password: 'correct horse battery' })).status, 200);
+  assert.equal((await insert(adas)).status, 200);
+  assert.equal((await admin.json('/api/invites/accept', { token: invite.split('/').pop(), name: 'Bob', email: 'bob@example.com', password: 'bob password 123' }, 'POST', { 'x-csrf-token': admin.csrf })).status, 201);
   assert.equal((await insert(adas)).status, 401, "Ada's session ended when Bob's replaced it");
   // even with that session live, the dashboard cookie decides
   t.db.prepare('UPDATE sessions SET revoked_at = NULL').run();
