@@ -100,9 +100,9 @@ function filters(db, cols, where) {
   }
   return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args };
 }
-function values(cols, v) {
-  const keys = v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : [];
-  if (!keys.length || keys.some((k) => !cols.includes(k))) throw httpErr(400, 'values must be an object of known columns');
+function values(cols, v, emptyOk) {
+  const keys = v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : null;
+  if (!keys || (!keys.length && !emptyOk) || keys.some((k) => !cols.includes(k))) throw httpErr(400, 'values must be an object of known columns');
   return { keys, args: params(keys.map((k) => v[k])) };
 }
 // Columns the server fills in on every page insert and update, from who the viewer is, so a page can't write
@@ -129,7 +129,8 @@ function structured(dir, { tables: policy, stamp }, b, viewer) {
     if (!allows(policy[b.table], b.op)) throw httpErr(403, `This table is ${policy[b.table]}; ${b.op} is not allowed`);
     const cols = columns(db, b.table).map((c) => c.name), t = quote(b.table);
     const stamped = () => {
-      const v = values(cols, b.values), s = stamps(stamp, b.table, cols, viewer, v.keys);
+      const s = stamps(stamp, b.table, cols, viewer, Object.keys(b.values ?? {}));
+      const v = values(cols, b.values, s.keys.length > 0); // {} is enough when the server fills in the rest
       return { keys: [...v.keys, ...s.keys], args: [...v.args, ...s.args] };
     };
     return wrap(() => {

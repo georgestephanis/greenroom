@@ -196,14 +196,12 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
       const g = linkId && store.link(space, linkId), linkOk = !!g && store.linkLive(space, g);
       let ok = false, deadLink = false;
       // The Strict dashboard cookie only arrives on same-site navigations. When it does, it says who this is,
-      // whoever the member cookie names (someone may have signed in here before); mint one to match. A live link
-      // cookie stays, as the way in once the member cookie runs out; a dead one goes.
+      // whoever the member cookie names (someone may have signed in here before); mint a fresh one each time, as
+      // pages in the sandbox can't renew it. A live link cookie stays, as the way in once the member cookie runs out; a dead one goes.
       const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
       if (s && auth.activeUser(s.user_id)) {
-        if (member !== s.id) {
-          res.setHeader('Set-Cookie', [viewerSetCookie(space, signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3)),
-            ...(linkId && !linkOk ? [viewerSetCookie(space, { value: '', exp: 0, kind: 'link' })] : [])]);
-        }
+        res.setHeader('Set-Cookie', [viewerSetCookie(space, signViewer(config.secret, space, s.id, config.viewerMinutes * 60e3)),
+          ...(linkId && !linkOk ? [viewerSetCookie(space, { value: '', exp: 0, kind: 'link' })] : [])]);
         ok = true;
         who = { kind: 'team' };
         subject = s.id;

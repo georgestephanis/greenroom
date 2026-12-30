@@ -428,7 +428,7 @@ test('sqlite: stamped columns record the signed-in person, and a page cannot wri
   assert.equal(await save('tasks: name'), 400);
   assert.equal(await save('tasks.by: name\ntasks.by_id', 'tasks.by: name'), 400, 'an unfinished line is refused, not dropped');
 
-  // a form drawn before the stamp was set doesn't undo it, and an edit changes only the tables edited
+  // a form drawn before the stamp was set doesn't undo it, and an edit changes only the lines edited
   assert.match(await (await admin.fetch('/spaces/demo')).text(), /name="s_stamp\.was" value="tasks\.by: name\ntasks\.by_id: id"/);
   assert.equal(await save('', ''), 200);
   assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' } });
@@ -437,12 +437,20 @@ test('sqlite: stamped columns record the signed-in person, and a page cannot wri
   assert.equal(await save('tasks.by: name\r\n', 'tasks.by: name\r\nother.by: name'), 200);
   assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' } });
 
+  assert.equal(await save('tasks.by: name\ntasks.done: id', 'tasks.by: name'), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id', done: 'id' } }, "a column added meanwhile stays");
+  assert.equal(await save('tasks.by: name', 'tasks.by: name\ntasks.done: id'), 200);
+  assert.deepEqual(stamp(), { tasks: { by: 'name', by_id: 'id' } });
+
   // one table, one rule, however it is spelled
   assert.equal(await save('tasks.by: name\nTasks.by: id'), 400);
   assert.equal(await save('tasks.by: name\ntasks.BY: id'), 400);
   await set(tok, { stamp: { TASKS: { BY: 'id' } } });
   assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { by: 'Mallory' } })).status, 400);
   assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: { done: 5 } })).status, 200, 'columns match in any case too');
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks', values: {} })).status, 200, 'the stamp alone is a row');
+  assert.equal((await api(t, dt, { op: 'update', table: 'tasks', values: {}, where })).status, 200);
+  assert.equal((await api(t, dt, { op: 'insert', table: 'tasks' })).status, 400);
   await set(tok, { stamp: { TASKS: { by: 'id' } } });
   assert.deepEqual(stamp(), { TASKS: { by: 'id' } });
   assert.deepEqual(sc(await mcp(t, tok, 'db_schema', { slug: 'demo' })).tables.find((r) => r.name === 'tasks').stamp, { by: 'id' });
@@ -471,6 +479,7 @@ test('sqlite: a member who opens a share link is still stamped as themselves', a
   for (const [k, v] of admin.jar) if (!/^grv_/.test(k)) c.jar.set(k, v);
   await add(await docToken(c));
   assert.equal(await last(), 'Ada');
+  assert.match((await c.fetch('/s/demo/', { headers: DOC })).headers.get('set-cookie'), /_t=/, 'renewed on every visit from the dashboard');
   // the member cookie alone, as from the sandbox, still names them, and following the link again doesn't change that
   for (const [k] of admin.jar) if (!/^grv_/.test(k)) c.jar.delete(k);
   const memberOnly = jar(/_t$/).map(([k, v]) => `${k}=${v}`).join();

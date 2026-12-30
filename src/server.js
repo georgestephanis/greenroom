@@ -104,14 +104,18 @@ export function createApp(overrides = {}) {
       if (v === undefined) continue;
       out[k] = sp.type === 'number' ? Number(v) : sp.type === 'bool' ? flag(v)
         : sp.type === 'map' ? (sp.nested ? nestedLines(v) : mapLines(v)) : v;
-      // s_{k}.was is the text as drawn: only the tables edited since then change, so a page opened earlier
+      // s_{k}.was is the text as drawn: only the lines edited since then change, so a page opened earlier
       // can't undo what someone else has set meanwhile.
       if (sp.nested && body[`s_${k}.was`] !== undefined) {
         const was = nestedLines(body[`s_${k}.was`]), next = out[k];
         const map = Object.assign(Object.create(null), current?.[k]);
         for (const t of new Set([...Object.keys(was), ...Object.keys(next)])) {
-          if (JSON.stringify(was[t]) === JSON.stringify(next[t])) continue;
-          if (next[t]) map[t] = next[t]; else delete map[t];
+          const cols = Object.assign(Object.create(null), map[t]);
+          for (const c of Object.keys({ ...was[t], ...next[t] })) {
+            if (was[t]?.[c] === next[t]?.[c]) continue;
+            if (next[t]?.[c]) cols[c] = next[t][c]; else delete cols[c];
+          }
+          if (Object.keys(cols).length) map[t] = cols; else delete map[t];
         }
         out[k] = map;
       }
