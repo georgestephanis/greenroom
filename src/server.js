@@ -87,18 +87,30 @@ export function createApp(overrides = {}) {
   };
   const flag = (v) => (Array.isArray(v) ? flag(v.at(-1)) : v === undefined ? undefined : v === true || v === '1' || v === 'true'); // last wins: an unchecked box falls back to its hidden 0
   // The dashboard form sends one s_{key} field per setting; JSON callers send `settings` directly.
+  const mapLines = (v) => Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/)));
+  const nestedLines = (v) => { // "table.column: value"; no prototypes, the keys are typed in
+    const map = Object.create(null);
+    for (const [key, value] of Object.entries(mapLines(v))) {
+      const [a, ...b] = key.split('.');
+      (map[a] ??= Object.create(null))[b.join('.')] = value;
+    }
+    return map;
+  };
   const formSettings = (spec, body, current) => {
     const out = {};
     for (const [k, sp] of Object.entries(spec)) {
       const v = body[`s_${k}`];
       if (v === undefined) continue;
       out[k] = sp.type === 'number' ? Number(v) : sp.type === 'bool' ? flag(v)
-        : sp.type === 'map' ? Object.fromEntries(String(v).split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s*[:=]\s*/))) : v;
-      if (sp.type === 'map' && sp.nested) { // lines are "table.column: value"; no prototypes, the keys are typed in
-        const map = Object.create(null);
-        for (const [key, value] of Object.entries(out[k])) {
-          const [a, ...b] = key.split('.');
-          (map[a] ??= Object.create(null))[b.join('.')] = value;
+        : sp.type === 'map' ? (sp.nested ? nestedLines(v) : mapLines(v)) : v;
+      // s_{k}.was is the text as drawn: only the tables edited since then change, so a page opened earlier
+      // can't undo what someone else has set meanwhile.
+      if (sp.nested && body[`s_${k}.was`] !== undefined) {
+        const was = nestedLines(body[`s_${k}.was`]), next = out[k];
+        const map = Object.assign(Object.create(null), current?.[k]);
+        for (const t of new Set([...Object.keys(was), ...Object.keys(next)])) {
+          if (JSON.stringify(was[t]) === JSON.stringify(next[t])) continue;
+          if (next[t]) map[t] = next[t]; else delete map[t];
         }
         out[k] = map;
       }

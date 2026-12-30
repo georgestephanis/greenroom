@@ -318,7 +318,7 @@ export default definePlugin({
 
     const slugArg = { slug: { type: 'string', description: 'Space slug' } };
     ctx.mcp.tool('db_schema', { description: 'Tables and columns of the space’s SQLite database, with each table’s browser access policy.', inputSchema: { type: 'object', properties: {}, required: [] }, perm: 'db' },
-      ({ dir, settings }) => withDb(dir, { readOnly: true }, (db) => ({ tables: db ? objects(db).map(({ name: t, type }) => ({ name: t, ...(type === 'view' && { view: true }), access: settings.tables[t] ?? 'off', ...(settings.stamp[t] && { stamp: settings.stamp[t] }), columns: columns(db, t) })) : [] })));
+      ({ dir, settings }) => withDb(dir, { readOnly: true }, (db) => ({ tables: db ? objects(db).map(({ name: t, type }) => ({ name: t, ...(type === 'view' && { view: true }), access: settings.tables[t] ?? 'off', stamp: Object.entries(settings.stamp).find(([k]) => k.toLowerCase() === t.toLowerCase())?.[1], columns: columns(db, t) })) : [] })));
     ctx.mcp.tool('db_query', { description: `Run one read-only SQL statement (SELECT, WITH or EXPLAIN) with ? parameters. Up to ${MAX_ROWS} rows; BLOBs come back as { base64 }.`, inputSchema: { type: 'object', properties: { sql: { type: 'string' }, params: { type: 'array' } }, required: ['sql'] }, perm: 'db' },
       ({ args, dir }) => withDb(dir, { readOnly: true }, (db) => {
         if (!db) throw httpErr(404, 'This space has no database yet');

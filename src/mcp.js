@@ -174,7 +174,9 @@ export function createMcp({ store, db, plugins }) {
         // Map settings merge per key, so changing one table's access leaves the others alone.
         settings = Object.fromEntries(Object.entries(a.settings).map(([k, v]) => {
           if (spec[k]?.type !== 'map' || !v || typeof v !== 'object' || Array.isArray(v)) return [k, v];
-          const m = { ...cur[k], ...v };
+          const sent = new Set(Object.keys(v).map((key) => key.toLowerCase()));
+          const kept = Object.entries(cur[k] ?? {}).filter(([key]) => !spec[k].nested || !sent.has(key.toLowerCase())); // nested keys match in any case
+          const m = { ...Object.fromEntries(kept), ...v };
           for (const key of Object.keys(m)) if (m[key] === 'off') delete m[key];
           if (Object.keys(m).length > 100) throw httpErr(400, `At most 100 entries in "${k}"; set some to "off" first`);
           return [k, m];

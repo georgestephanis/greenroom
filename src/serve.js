@@ -62,7 +62,7 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
     let g = store.linkByKey(space, url.searchParams.get('key'));
     if (!store.linkLive(space, g)) return gone();
     const v = viewerFor(space, cookies);
-    if (v?.kind === 'link' && v.subject === g.id) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
+    if ((v?.kind === 'link' && v.subject === g.id) || (v?.kind === 'team' && liveViewer(space, v))) return send(res, 303, '', { Location: clean, 'Cache-Control': 'no-store' }); // already in: don't spend another use
     if (g.max_uses != null && g.uses_count >= g.max_uses) return gone();
     // Link previews (Slack, Outlook Safe Links) fetch with GET or HEAD. HEAD never spends; a link with a
     // password or max uses spends only from a POST, so an unfurler can't burn a one-use link.
@@ -191,15 +191,9 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
       let ok = false, deadLink = false;
       // Bound to the dashboard session that minted it: logout or a removed member ends access.
       if (viewer && viewer.kind === 'team') ok = !!auth.sessionUser(viewer.subject) && !!(who = { kind: 'team' }) && !!(subject = viewer.subject);
-      // Bound to the link: the row is read on every request, so revoke, expiry and privacy changes are immediate.
-      if (viewer && viewer.kind === 'link') {
-        const g = store.link(space, viewer.subject);
-        ok = store.linkLive(space, g);
-        deadLink = !ok;
-        if (ok) { viewedLink = g; who = { kind: 'link', label: g.name }; subject = g.id; }
-      }
       if (!ok) {
         // The Strict dashboard cookie only arrives on same-site navigations; use it to mint a viewer cookie.
+        // Before the link check, so a member who once opened a share link is still themselves.
         const s = auth.sessionFromCookie(cookies[SESSION_COOKIE]);
         const u = s && auth.activeUser(s.user_id);
         if (u) {
@@ -209,6 +203,13 @@ export function createSpaceHandler({ store, auth, config, clientIp, throttle, pl
           who = { kind: 'team' };
           subject = s.id;
         }
+      }
+      // Bound to the link: the row is read on every request, so revoke, expiry and privacy changes are immediate.
+      if (!ok && viewer && viewer.kind === 'link') {
+        const g = store.link(space, viewer.subject);
+        ok = store.linkLive(space, g);
+        deadLink = !ok;
+        if (ok) { viewedLink = g; who = { kind: 'link', label: g.name }; subject = g.id; }
       }
       if (!ok) {
         const doc = isDocumentRequest(req) || (req.headers.accept || '').includes('text/html');

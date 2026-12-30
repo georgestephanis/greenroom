@@ -37,6 +37,8 @@ export function cleanSettings(spec = {}, input) {
       map: () => isMap(v, (b) => (s.nested ? isMap(b, (c) => s.values.includes(c)) : s.values.includes(b))),
     }[s.type];
     if (!ok?.()) throw httpErr(400, `Invalid value for setting "${k}"`);
+    // SQL names ignore case, so two spellings would be two rules for one table.
+    if (s.nested && new Set(Object.keys(v).map((a) => a.toLowerCase())).size < Object.keys(v).length) throw httpErr(400, `"${k}" names the same table twice, in different case`);
     out[k] = v;
   }
   return out;
